@@ -1,0 +1,166 @@
+// For ESP32 BLE Scanner with optimized output and priority device filtering
+
+
+#include <stdio.h>
+#include <string.h>
+#include "esp_timer.h"
+#include "nvs_flash.h"
+#include "esp_bt.h"
+#include "esp_bt_main.h"
+#include "esp_gap_ble_api.h"
+#include "esp_bt_defs.h"
+#include "esp_task_wdt.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
+#define RSSI_FILTER -100  // RSSI过滤阈值
+#define SCAN_DURATION 0  // 0表示持续扫描
+
+static uint64_t scan_start_time;
+static uint32_t normal_device_count = 0;  // 普通设备计数器
+
+static void format_mac_address(char *str, esp_bd_addr_t addr) {
+    sprintf(str, "%02X:%02X:%02X:%02X:%02X:%02X", 
+            addr[0], addr[1], addr[2], addr[3], addr[4], addr[5]);
+}
+
+static void raw_data_to_hex(char *hex_str, const uint8_t *data, uint16_t length) {
+    char *ptr = hex_str;
+    *ptr++ = '0';
+    *ptr++ = 'x';
+    
+    for (int i = 0; i < length; i++) {
+        sprintf(ptr, "%02X", data[i]);
+        ptr += 2;
+    }
+    *ptr = '\0';
+}
+
+// 检查是否为重要设备（Apple设备或其他关键设备）
+static bool is_priority_device(const uint8_t *adv_data, uint16_t adv_len) {
+    // 查找Apple公司标识符 FF4C0012
+    for (int i = 0; i < adv_len - 3; i++) {
+        if (adv_data[i] == 0xFF && adv_data[i+1] == 0x4C && 
+            adv_data[i+2] == 0x00 && adv_data[i+3] == 0x12) {
+            return true;
+        }
+    }
+    
+    // 可以添加其他重要设备的检查
+    // 例如：其他厂商ID、特定服务UUID等
+    
+    return false;
+}
+
+static void gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param) {
+    switch (event) {
+        case ESP_GAP_BLE_SCAN_RESULT_EVT: {
+            uint64_t timestamp = esp_timer_get_time() - scan_start_time;
+            esp_ble_gap_cb_param_t *scan_result = (esp_ble_gap_cb_param_t *)param;
+            
+            if (scan_result->scan_rst.search_evt == ESP_GAP_SEARCH_INQ_RES_EVT) {
+                if (scan_result->scan_rst.rssi >= RSSI_FILTER) {
+                    // 检查是否为优先级设备
+                    bool is_priority = is_priority_device(scan_result->scan_rst.ble_adv, 
+                                                         scan_result->scan_rst.adv_data_len);
+                    
+                    // 对于非优先级设备，进行一定的过滤以减少输出频率
+                    if (!is_priority) {
+                        normal_device_count++;
+                        // 只输出部分普通设备，或者可以完全跳过
+                        // 这里可以根据需要调整过滤策略
+                        if (normal_device_count % 3 != 0) {  // 只输出1/3的普通设备
+                            return;  // 不输出数据，也不在这里重置看门狗
+                        }
+                    }
+                    
+                    char mac_str[18];
+                    format_mac_address(mac_str, scan_result->scan_rst.bda);
+                    
+                    char raw_data_hex[512];
+                    raw_data_to_hex(raw_data_hex, scan_result->scan_rst.ble_adv, 
+                                   scan_result->scan_rst.adv_data_len + scan_result->scan_rst.scan_rsp_len);                    
+                    uint8_t connectable = 0;
+                    switch (scan_result->scan_rst.ble_evt_type) {
+                        case ESP_BLE_EVT_CONN_ADV:      
+                        case ESP_BLE_EVT_CONN_DIR_ADV:  
+                            connectable = 1;
+                            break;
+                        default:
+                            connectable = 0;  
+                    }
+
+                    // 优先级设备立即输出，普通设备按策略输出
+                    printf("%llu,%s,%d,%s,%d,%d,%d,%d,%d\n",
+                           timestamp,
+                           mac_str,
+                           scan_result->scan_rst.rssi,
+                           raw_data_hex,
+                           scan_result->scan_rst.adv_data_len,
+                           scan_result->scan_rst.scan_rsp_len,
+                           connectable,                       
+                           scan_result->scan_rst.ble_addr_type,
+                           scan_result->scan_rst.ble_evt_type);
+                    
+                    // 对于优先级设备，立即刷新输出缓冲区确保实时性
+                    if (is_priority) {
+                        fflush(stdout);
+                    }
+                    
+                    // 注意：不在BLE回调中直接调用看门狗重置，因为回调运行在BTC任务中
+                    // 看门狗重置应该在主任务中处理
+                }
+            }
+            break;
+        }
+        
+        case ESP_GAP_BLE_SCAN_PARAM_SET_COMPLETE_EVT:
+        case ESP_GAP_BLE_SCAN_START_COMPLETE_EVT:
+            break;
+            
+        default:
+            break;
+    }
+}
+
+void app_main(void) {
+    esp_err_t ret = nvs_flash_init();
+    if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_ERROR_CHECK(nvs_flash_erase());
+        ret = nvs_flash_init();
+    }
+    ESP_ERROR_CHECK(ret);
+
+    ESP_ERROR_CHECK(esp_bt_controller_mem_release(ESP_BT_MODE_CLASSIC_BT));
+    esp_bt_controller_config_t bt_cfg = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
+    ESP_ERROR_CHECK(esp_bt_controller_init(&bt_cfg));
+    ESP_ERROR_CHECK(esp_bt_controller_enable(ESP_BT_MODE_BLE));
+
+    ESP_ERROR_CHECK(esp_bluedroid_init());
+    ESP_ERROR_CHECK(esp_bluedroid_enable());
+
+    ESP_ERROR_CHECK(esp_ble_gap_register_callback(gap_event_handler));
+
+    esp_ble_scan_params_t scan_params = {
+        .scan_type = BLE_SCAN_TYPE_PASSIVE,
+        .own_addr_type = BLE_ADDR_TYPE_PUBLIC,
+        .scan_filter_policy = BLE_SCAN_FILTER_ALLOW_ALL,
+        .scan_interval = 0x100,  //0.625ms * 0x100 (256) = 160ms
+        .scan_window = 0x100,    
+        .scan_duplicate = BLE_SCAN_DUPLICATE_DISABLE
+    };
+    
+    ESP_ERROR_CHECK(esp_ble_gap_set_scan_params(&scan_params));
+    
+    scan_start_time = esp_timer_get_time();
+    
+    printf("Time (us),Address,RSSI (dBm),Raw Data,adv_data_len,scan_rsp_len,Connectable,Addr Type,Adv Event Type,\n");
+    
+    ESP_ERROR_CHECK(esp_ble_gap_start_scanning(SCAN_DURATION));
+    
+    // 简单的主循环，定期让出CPU时间，让系统任务正常运行
+    // 不需要手动重置看门狗，让ESP-IDF自动处理
+    while(1) {
+        vTaskDelay(pdMS_TO_TICKS(100));  // 100ms延迟，给IDLE任务运行时间
+    }
+}

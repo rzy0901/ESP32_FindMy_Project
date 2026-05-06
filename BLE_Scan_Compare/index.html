@@ -1,0 +1,1064 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>FindMy BLE Scan Compare — XIAO ESP32S3 vs ESP32-WROVER</title>
+<style>
+  :root{
+    --s3:#3b82f6;       --s3-bg:#dbeafe;
+    --wr:#f97316;       --wr-bg:#fed7aa;
+    --bg:#0f172a;       --panel:#1e293b;
+    --fg:#e2e8f0;       --muted:#94a3b8;
+    --good:#22c55e;     --bad:#ef4444;
+    --border:#334155;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--fg);
+            font:13px/1.45 ui-monospace, "Cascadia Code", Menlo, Consolas, monospace}
+  header{padding:10px 14px;background:var(--panel);border-bottom:1px solid var(--border);
+         display:flex;flex-wrap:wrap;gap:10px;align-items:flex-start}
+  header h1{margin:0 14px 0 0;font-size:14px;font-weight:600;line-height:28px;color:#fff}
+  .group{display:flex;flex-direction:column;gap:3px}
+  .group label{font-size:10px;text-transform:uppercase;color:var(--muted);letter-spacing:.05em}
+  .group input,.group select,.group textarea{
+    background:#0b1220;color:var(--fg);border:1px solid var(--border);
+    border-radius:4px;padding:4px 6px;font:inherit}
+  .group textarea{min-width:220px;height:54px;resize:vertical}
+  button{background:#334155;color:#fff;border:0;border-radius:4px;
+         padding:6px 12px;cursor:pointer;font:inherit}
+  button:hover{filter:brightness(1.15)}
+  button.s3{background:var(--s3)} button.wr{background:var(--wr)}
+  button.danger{background:#7f1d1d}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  .pill{display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;
+        font-weight:600;color:#fff}
+  .pill.s3{background:var(--s3)} .pill.wr{background:var(--wr)}
+  .pill.off{background:#475569}
+  main{padding:12px;display:grid;gap:12px;
+       grid-template-columns:1fr 1fr;grid-template-areas:
+       "stats-s3 stats-wr"
+       "summary  summary"
+       "chart    chart"
+       "table    table"
+       "log      log";}
+  .panel{background:var(--panel);border:1px solid var(--border);border-radius:6px;padding:10px}
+  #panel-s3{grid-area:stats-s3} #panel-wr{grid-area:stats-wr}
+  #panel-summary{grid-area:summary}
+  #panel-chart{grid-area:chart} #panel-table{grid-area:table} #panel-log{grid-area:log}
+  .metrics6{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin-top:6px}
+  .metrics6 div{background:#0b1220;border-radius:4px;padding:6px 8px}
+  .metrics6 span{display:block;color:var(--muted);font-size:10px;text-transform:uppercase;margin-bottom:2px}
+  .metrics6 b{font-size:13px;color:#fff;font-weight:700}
+  button.start{background:var(--good);color:#000;font-weight:700}
+  button.stop{background:var(--bad);font-weight:700}
+  #panel-table table{font-size:11px}
+  .panel h2{margin:0 0 6px 0;font-size:12px;text-transform:uppercase;
+            color:var(--muted);letter-spacing:.05em;display:flex;
+            justify-content:space-between;align-items:center}
+  .metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:6px}
+  .metrics div{background:#0b1220;border-radius:4px;padding:6px 8px}
+  .metrics span{display:block;color:var(--muted);font-size:10px;text-transform:uppercase}
+  .metrics b{font-size:18px;color:#fff}
+  table{width:100%;border-collapse:collapse;font-size:12px}
+  th,td{padding:4px 6px;text-align:left;border-bottom:1px solid var(--border);white-space:nowrap}
+  th{color:var(--muted);font-weight:600;text-transform:uppercase;font-size:10px;
+     letter-spacing:.05em;cursor:pointer;user-select:none}
+  td.mac{font-weight:600;cursor:pointer}
+  td.mac:hover{color:#fff;text-decoration:underline}
+  td.s3{color:#93c5fd} td.wr{color:#fdba74}
+  td.dim{color:var(--muted)}
+  td.win{font-weight:700}
+  #eventLog{height:200px;overflow:auto;background:#020617;border-radius:4px;
+            padding:6px 8px;font-size:11px;margin:0;white-space:pre}
+  #eventLog .s3{color:#93c5fd} #eventLog .wr{color:#fdba74}
+  #rssiChart{width:100%;height:340px;background:#0b1220;border-radius:4px;display:block;cursor:crosshair}
+  .chart-wrap{position:relative}
+  #chartTip{position:absolute;display:none;pointer-events:none;
+            background:#020617;border:1px solid var(--border);border-radius:4px;
+            padding:6px 8px;font-size:11px;color:#fff;z-index:10;
+            box-shadow:0 2px 8px rgba(0,0,0,.4);white-space:nowrap}
+  #chartTip b{color:#fff;font-weight:700}
+  .legend{display:flex;flex-wrap:wrap;gap:10px;margin-top:6px;font-size:11px;align-items:center}
+  .legend span{display:inline-flex;align-items:center;gap:4px;color:var(--muted)}
+  .legend i{display:inline-block;width:10px;height:10px;border-radius:2px}
+  .legend .sep{color:#475569;margin:0 4px}
+  .mac-cloud-row{flex-basis:100%;display:flex;gap:8px;align-items:flex-start;
+                 padding-top:8px;border-top:1px dashed var(--border);margin-top:4px}
+  .mac-cloud-row > label{color:var(--muted);font-size:10px;text-transform:uppercase;
+                         letter-spacing:.05em;flex-shrink:0;padding-top:5px;width:130px}
+  #macCloud{display:flex;flex-wrap:wrap;gap:4px;flex:1;min-height:26px}
+  .mac-chip{font:inherit;font-size:11px;padding:3px 8px;border-radius:12px;
+            border:1.5px solid;background:transparent;cursor:pointer;letter-spacing:0}
+  .mac-chip.sel{color:#fff !important}
+  .mac-chip:hover{filter:brightness(1.2)}
+  .mac-chip .cnt{opacity:.65;margin-left:4px;font-size:10px}
+  .mini-actions{display:flex;flex-direction:column;gap:4px;flex-shrink:0}
+  .mini-actions button{padding:3px 8px;font-size:11px}
+  .hint{color:var(--muted);font-size:11px;margin:4px 0 0 0}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>FindMy BLE Scan Compare</h1>
+
+  <div class="group">
+    <label>FindMy filter (firmware already pre-filters to FindMy)</label>
+    <select id="filterMode">
+      <option value="findmy">Any FindMy (FF&nbsp;4C&nbsp;00&nbsp;12)</option>
+      <option value="lost" selected>Lost device only (FF&nbsp;4C&nbsp;00&nbsp;12&nbsp;19, len=31)</option>
+    </select>
+  </div>
+
+  <div class="group">
+    <label>RSSI ≥ (dBm)</label>
+    <input id="rssiThreshold" type="number" value="-90" step="1" style="width:80px">
+  </div>
+
+  <div class="group">
+    <label>MAC filter (empty = all; comma / space / newline separated)</label>
+    <textarea id="macFilter" placeholder="aa:bb:cc:dd:ee:ff
+11:22:33:44:55:66"></textarea>
+  </div>
+
+  <div class="group">
+    <label>Pair only</label>
+    <select id="pairOnly" title="Only show MACs seen by both boards">
+      <option value="0">No</option>
+      <option value="1">Yes</option>
+    </select>
+  </div>
+
+  <div class="group">
+    <label>S3 (e.g. COM9) — pick any port</label>
+    <div style="display:flex;gap:4px">
+      <button id="connectS3" class="s3">Connect</button>
+      <button id="disconnectS3" disabled>×</button>
+      <button id="forgetS3" title="Forget remembered port for this board">⟲</button>
+    </div>
+  </div>
+
+  <div class="group">
+    <label>WROVER (e.g. COM11) — pick any port</label>
+    <div style="display:flex;gap:4px">
+      <button id="connectWr" class="wr">Connect</button>
+      <button id="disconnectWr" disabled>×</button>
+      <button id="forgetWr" title="Forget remembered port for this board">⟲</button>
+    </div>
+  </div>
+
+  <div class="group">
+    <label>Collection</label>
+    <div style="display:flex;gap:4px">
+      <button id="toggleCollect" class="start">▶ Start</button>
+      <button id="reset" class="danger">Reset</button>
+      <button id="exportCsv">Export CSV</button>
+    </div>
+  </div>
+
+  <div class="mac-cloud-row">
+    <label>Detected MACs<br><span style="text-transform:none">click to toggle filter</span></label>
+    <div id="macCloud"><span class="hint">— none yet —</span></div>
+    <div class="mini-actions">
+      <button id="macSelectAll">All</button>
+      <button id="macClear">Clear</button>
+    </div>
+  </div>
+</header>
+
+<main>
+
+  <section id="panel-s3" class="panel">
+    <h2><span><span class="pill off" id="statusS3">DISCONNECTED</span>
+          &nbsp;XIAO ESP32S3</span>
+        <span class="hint" id="hintS3"></span></h2>
+    <div class="metrics">
+      <div><span>raw / s</span><b id="s3-rate">0</b></div>
+      <div><span>raw total</span><b id="s3-raw">0</b></div>
+      <div><span>filt total</span><b id="s3-filt">0</b></div>
+      <div><span>uniq MACs</span><b id="s3-macs">0</b></div>
+    </div>
+    <div class="hint" id="s3-meta">heap=– &nbsp; uptime=–</div>
+  </section>
+
+  <section id="panel-wr" class="panel">
+    <h2><span><span class="pill off" id="statusWr">DISCONNECTED</span>
+          &nbsp;ESP32-WROVER</span>
+        <span class="hint" id="hintWr"></span></h2>
+    <div class="metrics">
+      <div><span>raw / s</span><b id="wr-rate">0</b></div>
+      <div><span>raw total</span><b id="wr-raw">0</b></div>
+      <div><span>filt total</span><b id="wr-filt">0</b></div>
+      <div><span>uniq MACs</span><b id="wr-macs">0</b></div>
+    </div>
+    <div class="hint" id="wr-meta">heap=– &nbsp; uptime=–</div>
+  </section>
+
+  <section id="panel-summary" class="panel">
+    <h2>
+      <span>Performance summary &nbsp;
+        <span class="pill off" id="sumStatus">IDLE</span> &nbsp;
+        <span class="hint">elapsed <b id="sumElapsed" style="color:#fff">0:00</b></span>
+      </span>
+      <span class="hint" id="sumHint">paired = MACs seen by BOTH scanners · IAT = inter-arrival time</span>
+    </h2>
+    <div class="metrics6">
+      <div><span>Paired MACs</span><b id="sumPaired">–</b></div>
+      <div><span>Total filtered</span><b id="sumTotal">–</b></div>
+      <div><span>Count winner (paired)</span><b id="sumWinner">–</b></div>
+      <div><span>First-seen winner</span><b id="sumFirst">–</b></div>
+      <div><span>Mean RSSI Δ (S3 − WR)</span><b id="sumRssi">–</b></div>
+      <div><span>Mean IAT (paired)</span><b id="sumIat">–</b></div>
+    </div>
+  </section>
+
+  <section id="panel-chart" class="panel">
+    <h2>RSSI vs time
+      <span class="hint">color = MAC · S3 = solid + ● · WROVER = dashed + ▲ · last 500 pts/series · hover for details</span>
+    </h2>
+    <div class="chart-wrap">
+      <canvas id="rssiChart"></canvas>
+      <div id="chartTip"></div>
+    </div>
+    <div class="legend" id="legend"></div>
+  </section>
+
+  <section id="panel-table" class="panel">
+    <h2>Per-MAC comparison
+      <span class="hint">click a MAC to focus filter on it</span>
+    </h2>
+    <table>
+      <thead><tr>
+        <th>MAC</th>
+        <th>S3 cnt</th><th>S3 last</th><th>S3 avg</th><th>S3 IAT<br><span class="hint">mean s</span></th>
+        <th>WR cnt</th><th>WR last</th><th>WR avg</th><th>WR IAT<br><span class="hint">mean s</span></th>
+        <th>Δ RSSI<br><span class="hint">S3−WR</span></th>
+        <th>First-seen Δ<br><span class="hint">+ = WR later</span></th>
+        <th>Result</th>
+      </tr></thead>
+      <tbody id="macTbody"></tbody>
+    </table>
+  </section>
+
+  <section id="panel-log" class="panel">
+    <h2>Live filtered events
+      <span class="hint">last 200 lines</span>
+    </h2>
+    <pre id="eventLog"></pre>
+  </section>
+
+</main>
+
+<script>
+/* ============================================================
+   BLE Scan Compare — vanilla JS, Web Serial API
+   Output format from MCU (matches both projects):
+     Time(us),Address,RSSI(dBm),0xRAWHEX,len,scan_rsp_len,Connectable,AddrType,EvtType,
+   ============================================================ */
+
+const $ = id => document.getElementById(id);
+
+const state = {
+  S3: blankBoard('S3'),
+  WR: blankBoard('WR'),
+  events: [],            // {ts, board, mac, rssi, hex}
+  startMs: null,
+  collecting: false,     // gate for data accumulation (Start/Stop)
+  collectStartMs: null,
+  collectStopMs:  null,
+  firstSeen: new Map(),  // mac -> {S3:msSinceStart|null, WR:msSinceStart|null}
+};
+function blankBoard(name){
+  return {
+    name, port:null, reader:null, abort:null, connected:false,
+    raw:0, filt:0, byMac:new Map(),  // mac -> {count, sumRssi, lastRssi, lastT}
+    rateBuf:[],                       // recent ts for raw/s
+    heap:null, uptime:null,
+  };
+}
+
+/* ──────────── Web Serial ────────────
+   The picker shows ALL available serial ports — user chooses freely.
+   We remember each board's chosen port (by USB VID+PID) so a page reload
+   can auto-reconnect to the same physical device.
+
+   USB VID hints (used only as a last-resort fallback for auto-detect when
+   no explicit mapping has been saved yet):
+     XIAO ESP32S3 native USB CDC = 0x303A (Espressif)
+     ESP32-WROVER-Kit            = 0x10C4 (CP210x) / 0x0403 (FTDI)
+*/
+const VID_HINT = {
+  S3: [0x303A],
+  WR: [0x10C4, 0x0403],
+};
+const UI_BTN = {
+  S3: { btn:'connectS3', dis:'disconnectS3', status:'statusS3', hint:'hintS3', forget:'forgetS3' },
+  WR: { btn:'connectWr', dis:'disconnectWr', status:'statusWr', hint:'hintWr', forget:'forgetWr' },
+};
+
+const PORTMAP_KEY = 'ble-scan-portmap-v1';
+function loadPortMap(){
+  try { return JSON.parse(localStorage.getItem(PORTMAP_KEY) || '{}'); } catch { return {}; }
+}
+function savePortMap(map){
+  try { localStorage.setItem(PORTMAP_KEY, JSON.stringify(map)); } catch {}
+}
+function rememberPort(boardKey, port){
+  const info = port.getInfo();
+  const map  = loadPortMap();
+  map[boardKey] = { vid: info.usbVendorId ?? null, pid: info.usbProductId ?? null };
+  savePortMap(map);
+}
+function portMatchesSaved(port, boardKey){
+  const saved = loadPortMap()[boardKey];
+  if (!saved) return false;
+  const info = port.getInfo();
+  return info.usbVendorId === saved.vid && info.usbProductId === saved.pid;
+}
+function portMatchesBoard(port, boardKey){
+  const info = port.getInfo();
+  if (!info.usbVendorId) return false;
+  return VID_HINT[boardKey].includes(info.usbVendorId);
+}
+
+async function requestPortFor(boardKey){
+  if (!('serial' in navigator)){
+    alert('Web Serial API not available. Use Chrome or Edge over file:// or https://.');
+    return null;
+  }
+  try {
+    // No filter → user sees every COM port and picks freely.
+    return await navigator.serial.requestPort();
+  } catch(e){ return null; }
+}
+
+async function openAndStream(boardKey, port){
+  const ui = UI_BTN[boardKey];
+  const btn = $(ui.btn), dis = $(ui.dis), statusEl = $(ui.status), hintEl = $(ui.hint);
+
+  try { await port.open({ baudRate: 115200, bufferSize: 16384 }); }
+  catch(e){
+    if (!String(e).includes('already open')){ console.warn(e); return; }
+  }
+
+  const b = state[boardKey];
+  b.port = port; b.connected = true;
+  btn.disabled = true; dis.disabled = false;
+  statusEl.classList.remove('off'); statusEl.textContent = 'CONNECTED';
+
+  // Remember this exact port for future auto-reconnect on this board.
+  rememberPort(boardKey, port);
+
+  const info = port.getInfo();
+  hintEl.textContent = info.usbVendorId
+    ? `VID:${info.usbVendorId.toString(16).padStart(4,'0').toUpperCase()} `+
+      `PID:${info.usbProductId.toString(16).padStart(4,'0').toUpperCase()}`
+    : '';
+
+  state.startMs ??= performance.now();
+
+  const decoder = new TextDecoderStream();
+  const closed = port.readable.pipeTo(decoder.writable).catch(()=>{});
+  const reader = decoder.readable.getReader();
+  b.reader = reader;
+
+  let buf = '';
+  (async ()=>{
+    try {
+      while (true){
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += value;
+        let i;
+        while ((i = buf.indexOf('\n')) >= 0){
+          const line = buf.slice(0, i).replace(/\r$/, '');
+          buf = buf.slice(i + 1);
+          handleLine(boardKey, line);
+        }
+      }
+    } catch(e){ console.warn(e); }
+    try { await closed; } catch{}
+    try { await port.close(); } catch{}
+    b.connected = false; b.reader = null; b.port = null;
+    btn.disabled = false; dis.disabled = true;
+    statusEl.classList.add('off'); statusEl.textContent = 'DISCONNECTED';
+  })();
+}
+
+async function disconnect(boardKey){
+  const b = state[boardKey];
+  if (b.reader){ try { await b.reader.cancel(); } catch{} }
+}
+
+async function autoConnectKnownPorts(){
+  if (!('serial' in navigator)) return;
+  const ports = await navigator.serial.getPorts();
+  const claimed = new Set();
+
+  // Pass 1: explicit user mapping wins.
+  for (const k of ['S3','WR']){
+    if (state[k].connected) continue;
+    for (const p of ports){
+      if (claimed.has(p)) continue;
+      if (portMatchesSaved(p, k)){
+        await openAndStream(k, p);
+        claimed.add(p);
+        break;
+      }
+    }
+  }
+  // Pass 2: VID heuristic for any board not bound yet.
+  for (const k of ['S3','WR']){
+    if (state[k].connected) continue;
+    for (const p of ports){
+      if (claimed.has(p)) continue;
+      if (portMatchesBoard(p, k)){
+        await openAndStream(k, p);
+        claimed.add(p);
+        break;
+      }
+    }
+  }
+}
+
+async function forgetPort(boardKey){
+  await disconnect(boardKey);
+  const map   = loadPortMap();
+  const saved = map[boardKey];
+  delete map[boardKey];
+  savePortMap(map);
+  $(UI_BTN[boardKey].hint).textContent = '';
+  if (!('serial' in navigator)) return;
+  const ports = await navigator.serial.getPorts();
+  for (const p of ports){
+    const info = p.getInfo();
+    const matchSaved = saved && info.usbVendorId === saved.vid && info.usbProductId === saved.pid;
+    const matchVid   = !saved && portMatchesBoard(p, boardKey);
+    if (matchSaved || matchVid){
+      try { await p.forget(); } catch(e){ console.warn(e); }
+    }
+  }
+}
+
+/* ──────────── Line parsing & filtering ──────────── */
+function parseLine(line){
+  // Detect [alive] heartbeat for heap/uptime
+  const alive = line.match(/\[alive\]\s+uptime=(\d+)s.*?heap=(\d+)/);
+  if (alive) return { kind:'alive', uptime:+alive[1], heap:+alive[2] };
+
+  const f = line.split(',');
+  if (f.length < 4) return null;
+  if (!/^\d+$/.test(f[0])) return null;
+  const t_us = parseInt(f[0], 10);
+  const mac  = (f[1] || '').toUpperCase();
+  const rssi = parseInt(f[2], 10);
+  if (Number.isNaN(rssi)) return null;
+  let hex = (f[3] || '').toUpperCase();
+  if (hex.startsWith('0X')) hex = hex.slice(2);
+  return { kind:'ad', t_us, mac, rssi, hex };
+}
+
+function getMacSet(){
+  const txt = $('macFilter').value || '';
+  const parts = txt.split(/[\s,;]+/).map(s=>s.trim().toUpperCase()).filter(Boolean);
+  return new Set(parts);
+}
+
+function passesFilter(p, mode, rssiThresh, macSet){
+  if (p.rssi < rssiThresh) return false;
+  if (macSet.size > 0 && !macSet.has(p.mac)) return false;
+  // Firmware already pre-filters to FindMy (FF 4C 00 12); HTML refines:
+  if (mode === 'lost')   return p.hex.includes('FF4C001219') && p.hex.length === 62;
+  return p.hex.includes('FF4C0012');   // default = any FindMy
+}
+
+/* ──────────── Per-line handler ──────────── */
+function handleLine(boardKey, line){
+  const b = state[boardKey];
+  const p = parseLine(line);
+  if (!p) return;
+
+  if (p.kind === 'alive'){
+    b.heap = p.heap; b.uptime = p.uptime;
+    return;
+  }
+
+  // Everything below this point is gated on Start being pressed.
+  if (!state.collecting) return;
+
+  b.raw++;
+  const nowMs = performance.now();
+  b.rateBuf.push(nowMs);
+  while (b.rateBuf.length && nowMs - b.rateBuf[0] > 5000) b.rateBuf.shift();
+
+  const mode    = $('filterMode').value;
+  const rssiThr = parseInt($('rssiThreshold').value || '-100', 10);
+  const macSet  = getMacSet();
+  if (!passesFilter(p, mode, rssiThr, macSet)) return;
+
+  b.filt++;
+  let m = b.byMac.get(p.mac);
+  if (!m){
+    m = { count:0, sumRssi:0, lastRssi:0, lastT:0,
+          firstT: nowMs, iatSum:0, iatN:0 };
+    b.byMac.set(p.mac, m);
+  }
+  m.count++;
+  m.sumRssi += p.rssi;
+  m.lastRssi = p.rssi;
+  if (m.lastT){
+    const iat = nowMs - m.lastT;
+    m.iatSum += iat; m.iatN++;
+  }
+  m.lastT = nowMs;
+
+  // First-seen tracking (per board, per MAC, since collection start)
+  let fs = state.firstSeen.get(p.mac);
+  if (!fs){ fs = { S3:null, WR:null }; state.firstSeen.set(p.mac, fs); }
+  if (fs[boardKey] == null) fs[boardKey] = nowMs - state.collectStartMs;
+
+  state.events.push({ ts: nowMs, board: boardKey, mac:p.mac, rssi:p.rssi, hex:p.hex });
+  if (state.events.length > 50000) state.events.splice(0, 10000);
+
+  pushChart(boardKey, p.mac, nowMs, p.rssi);
+  pushLog(boardKey, p.mac, p.rssi);
+}
+
+/* ──────────── UI render loop ──────────── */
+function fmtAgo(ms){
+  if (!ms) return '–';
+  const s = Math.floor((performance.now() - ms)/1000);
+  if (s < 1) return 'now';
+  if (s < 60) return s+'s';
+  if (s < 3600) return Math.floor(s/60)+'m';
+  return Math.floor(s/3600)+'h';
+}
+function renderStats(){
+  for (const [key, prefix] of [['S3','s3'],['WR','wr']]){
+    const b = state[key];
+    const rate = b.rateBuf.length ? (b.rateBuf.length / 5).toFixed(1) : '0';
+    $(`${prefix}-rate`).textContent = rate;
+    $(`${prefix}-raw`).textContent  = b.raw;
+    $(`${prefix}-filt`).textContent = b.filt;
+    $(`${prefix}-macs`).textContent = b.byMac.size;
+    $(`${prefix}-meta`).textContent =
+      `heap=${b.heap ?? '–'} bytes  ·  uptime=${b.uptime ?? '–'}s`;
+  }
+}
+function fmtIat(m){
+  if (!m || !m.iatN) return '<span class=dim>–</span>';
+  return (m.iatSum/m.iatN/1000).toFixed(2);
+}
+function renderTable(){
+  const pairOnly = $('pairOnly').value === '1';
+  const allMacs = new Set([...state.S3.byMac.keys(), ...state.WR.byMac.keys()]);
+  const rows = [];
+  for (const mac of allMacs){
+    const a = state.S3.byMac.get(mac);
+    const w = state.WR.byMac.get(mac);
+    if (pairOnly && (!a || !w)) continue;
+    rows.push({ mac, a, w });
+  }
+  rows.sort((x,y)=>{
+    const cx = (x.a?.count||0)+(x.w?.count||0);
+    const cy = (y.a?.count||0)+(y.w?.count||0);
+    return cy - cx;
+  });
+  const tb = $('macTbody');
+  tb.innerHTML = rows.slice(0, 100).map(({mac,a,w})=>{
+    const s3avg = a ? (a.sumRssi/a.count).toFixed(1) : '–';
+    const wravg = w ? (w.sumRssi/w.count).toFixed(1) : '–';
+    let delta = '–';
+    if (a && w) delta = ((a.sumRssi/a.count) - (w.sumRssi/w.count)).toFixed(1);
+
+    const fs = state.firstSeen.get(mac);
+    let firstSeen = '<span class=dim>–</span>';
+    if (fs && fs.S3!=null && fs.WR!=null){
+      const d = (fs.WR - fs.S3)/1000;     // + means WR later than S3
+      const sign = d > 0 ? '+' : '';
+      const cls  = d > 0 ? 's3' : (d < 0 ? 'wr' : '');
+      firstSeen = `<span class="${cls}">${sign}${d.toFixed(2)}s</span>`;
+    } else if (fs && fs.S3!=null){
+      firstSeen = '<span class="s3">S3 only</span>';
+    } else if (fs && fs.WR!=null){
+      firstSeen = '<span class="wr">WR only</span>';
+    }
+
+    let result = '–';
+    if (a && w){
+      const diff = a.count - w.count;
+      result = diff === 0 ? '<span class="pill off">tie</span>' :
+               diff > 0  ? `<span class="pill s3">S3 +${diff}</span>` :
+                           `<span class="pill wr">WR +${-diff}</span>`;
+    } else if (a) result = '<span class="pill s3">S3 only</span>';
+    else if (w)   result = '<span class="pill wr">WR only</span>';
+
+    return `<tr>
+      <td class="mac" data-mac="${mac}">${mac}</td>
+      <td class="s3">${a?.count ?? '<span class=dim>–</span>'}</td>
+      <td class="s3">${a?.lastRssi ?? '<span class=dim>–</span>'}</td>
+      <td class="s3">${s3avg}</td>
+      <td class="s3">${fmtIat(a)}</td>
+      <td class="wr">${w?.count ?? '<span class=dim>–</span>'}</td>
+      <td class="wr">${w?.lastRssi ?? '<span class=dim>–</span>'}</td>
+      <td class="wr">${wravg}</td>
+      <td class="wr">${fmtIat(w)}</td>
+      <td class="win">${delta}</td>
+      <td>${firstSeen}</td>
+      <td>${result}</td>
+    </tr>`;
+  }).join('');
+}
+
+function renderSummary(){
+  // elapsed
+  const elapsedMs = state.collecting
+    ? performance.now() - state.collectStartMs
+    : (state.collectStartMs ? (state.collectStopMs ?? performance.now()) - state.collectStartMs : 0);
+  const mins = Math.floor(elapsedMs/60000), secs = Math.floor(elapsedMs/1000)%60;
+  $('sumElapsed').textContent = `${mins}:${String(secs).padStart(2,'0')}`;
+  const st = $('sumStatus');
+  if (state.collecting){ st.textContent = 'COLLECTING'; st.className = 'pill s3'; }
+  else if (state.collectStartMs){ st.textContent = 'STOPPED'; st.className = 'pill wr'; }
+  else { st.textContent = 'IDLE'; st.className = 'pill off'; }
+
+  // partition
+  const all = new Set([...state.S3.byMac.keys(), ...state.WR.byMac.keys()]);
+  const paired = [], s3only = [], wrOnly = [];
+  for (const m of all){
+    const a = state.S3.byMac.get(m), w = state.WR.byMac.get(m);
+    if (a && w) paired.push(m); else if (a) s3only.push(m); else wrOnly.push(m);
+  }
+  $('sumPaired').textContent = `${paired.length}  (S3-only ${s3only.length}, WR-only ${wrOnly.length})`;
+
+  if (paired.length === 0){
+    $('sumTotal').textContent = '–';
+    $('sumWinner').textContent = '–';
+    $('sumFirst').textContent = '–';
+    $('sumRssi').textContent = '–';
+    $('sumIat').textContent = '–';
+    return;
+  }
+
+  // accumulators across paired MACs
+  let s3Sum=0, wrSum=0;
+  let cntS3=0, cntWr=0, cntTie=0;
+  let fsS3=0, fsWr=0, fsTie=0; const fsDeltas=[];
+  const rssiDeltas=[];
+  let iatS3sum=0, iatWrsum=0, iatN=0;
+
+  for (const mac of paired){
+    const a = state.S3.byMac.get(mac), w = state.WR.byMac.get(mac);
+    s3Sum += a.count; wrSum += w.count;
+    if (a.count > w.count) cntS3++;
+    else if (w.count > a.count) cntWr++;
+    else cntTie++;
+    rssiDeltas.push((a.sumRssi/a.count) - (w.sumRssi/w.count));
+    if (a.iatN && w.iatN){
+      iatS3sum += a.iatSum/a.iatN;
+      iatWrsum += w.iatSum/w.iatN;
+      iatN++;
+    }
+    const fs = state.firstSeen.get(mac);
+    if (fs && fs.S3!=null && fs.WR!=null){
+      const d = fs.S3 - fs.WR;     // negative = S3 first
+      fsDeltas.push(d);
+      if (d < 0) fsS3++; else if (d > 0) fsWr++; else fsTie++;
+    }
+  }
+
+  $('sumTotal').innerHTML = `S3=<b>${s3Sum}</b> · WR=<b>${wrSum}</b> · `+
+    `S3/WR=<b>${(s3Sum / Math.max(1, wrSum)).toFixed(2)}×</b>`;
+  $('sumWinner').innerHTML = `S3=${cntS3} · WR=${cntWr} · tie=${cntTie}`;
+
+  if (fsDeltas.length){
+    fsDeltas.sort((a,b)=>a-b);
+    const med = fsDeltas[Math.floor(fsDeltas.length/2)] / 1000;
+    const who = med < 0 ? 'S3 first' : (med > 0 ? 'WR first' : 'tie');
+    $('sumFirst').innerHTML = `S3=${fsS3} · WR=${fsWr} · tie=${fsTie} · `+
+      `<span class="hint">median Δ=${Math.abs(med).toFixed(2)}s (${who})</span>`;
+  } else {
+    $('sumFirst').textContent = '–';
+  }
+
+  const meanRssi = rssiDeltas.reduce((a,b)=>a+b,0) / rssiDeltas.length;
+  $('sumRssi').innerHTML = meanRssi >= 0
+    ? `S3 stronger by <b>+${meanRssi.toFixed(1)}</b> dBm`
+    : `WR stronger by <b>${(-meanRssi).toFixed(1)}</b> dBm`;
+
+  if (iatN){
+    const a = (iatS3sum / iatN / 1000).toFixed(2);
+    const w = (iatWrsum / iatN / 1000).toFixed(2);
+    $('sumIat').innerHTML = `S3=<b>${a}s</b> · WR=<b>${w}s</b>`;
+  } else {
+    $('sumIat').textContent = '–';
+  }
+}
+$('macTbody').addEventListener('click', e=>{
+  const td = e.target.closest('td.mac');
+  if (!td) return;
+  const cur = $('macFilter').value.trim();
+  const have = new Set(cur.split(/[\s,;]+/).map(s=>s.trim().toUpperCase()).filter(Boolean));
+  if (have.has(td.dataset.mac)) have.delete(td.dataset.mac);
+  else have.add(td.dataset.mac);
+  $('macFilter').value = [...have].join('\n');
+});
+
+/* ──────────── Live log ──────────── */
+const logEl = $('eventLog');
+const logBuf = [];
+function pushLog(boardKey, mac, rssi){
+  const tag = boardKey === 'S3' ? 'S3' : 'WR';
+  const ts = new Date().toLocaleTimeString();
+  const line = `<span class="${tag.toLowerCase()}">[${tag}]</span> ${ts}  ${mac}  rssi=${rssi}`;
+  logBuf.push(line);
+  if (logBuf.length > 200) logBuf.splice(0, logBuf.length - 200);
+}
+function renderLog(){
+  logEl.innerHTML = logBuf.slice(-200).reverse().join('\n');
+}
+
+/* ──────────── Tiny canvas chart (no deps) ──────────── */
+const chart = (() => {
+  const cv  = $('rssiChart');
+  const tip = $('chartTip');
+  const dpr = window.devicePixelRatio || 1;
+  function resize(){
+    cv.width  = cv.clientWidth  * dpr;
+    cv.height = cv.clientHeight * dpr;
+  }
+  resize(); window.addEventListener('resize', resize);
+
+  // series keyed by board+mac, but COLOR keyed by mac only (so the same tag
+  // shows the same hue on both scanners).  Marker SHAPE encodes the board.
+  const series    = new Map();     // "S3|MAC" → {board, mac, pts, cssPts}
+  const macColors = new Map();     // mac → color
+  const palette = ['#3b82f6','#22c55e','#a855f7','#f59e0b','#ef4444','#06b6d4',
+                   '#ec4899','#84cc16','#f97316','#14b8a6','#eab308','#8b5cf6',
+                   '#fb7185','#34d399','#c084fc','#fbbf24'];
+  let macIdx = 0;
+  const MAX_PTS = 500;
+
+  function colorFor(mac){
+    let c = macColors.get(mac);
+    if (!c){ c = palette[macIdx++ % palette.length]; macColors.set(mac, c); }
+    return c;
+  }
+
+  function add(boardKey, mac, t, r){
+    colorFor(mac);
+    const key = `${boardKey}|${mac}`;
+    let s = series.get(key);
+    if (!s){
+      s = { board:boardKey, mac, pts:[], cssPts:[] };
+      series.set(key, s);
+      renderLegend();
+    }
+    s.pts.push({t, r});
+    if (s.pts.length > MAX_PTS) s.pts.splice(0, s.pts.length - MAX_PTS);
+  }
+
+  function renderLegend(){
+    const macs = new Set([...series.values()].map(s=>s.mac));
+    const caption =
+      `<span style="color:#cbd5e1">S3 ━●</span>`+
+      `<span class="sep">·</span>`+
+      `<span style="color:#cbd5e1">WROVER ┄▲</span>`+
+      `<span class="sep">|</span>`;
+    const macHtml = [...macs].map(m =>
+      `<span><i style="background:${colorFor(m)}"></i>${m}</span>`
+    ).join('');
+    $('legend').innerHTML = caption + macHtml;
+  }
+
+  function clear(){
+    series.clear(); macColors.clear(); macIdx = 0;
+    tip.style.display = 'none';
+    renderLegend();
+  }
+
+  // marker drawing (shape per board) — WROVER triangle is intentionally bigger
+  // so it's easy to pick out when overlaid with S3's small dots.
+  function drawMarker(ctx, board, x, y, sz){
+    if (board === 'S3'){
+      ctx.beginPath(); ctx.arc(x, y, sz, 0, Math.PI*2); ctx.fill();
+    } else {
+      const t = sz * 2.4;            // triangle "radius"
+      ctx.beginPath();
+      ctx.moveTo(x,       y - t);
+      ctx.lineTo(x + t,   y + t*0.85);
+      ctx.lineTo(x - t,   y + t*0.85);
+      ctx.closePath();
+      ctx.fill();
+      // outline so it stays visible when many points stack
+      ctx.lineWidth = 1*dpr;
+      ctx.setLineDash([]);
+      ctx.stroke();
+    }
+  }
+
+  function draw(){
+    const w = cv.width, h = cv.height;
+    const ctx = cv.getContext('2d');
+    ctx.clearRect(0,0,w,h);
+    const padL = 44*dpr, padR = 12*dpr, padT = 10*dpr, padB = 24*dpr;
+
+    const now  = performance.now();
+    const span = 60_000;
+    const tMin = now - span, tMax = now;
+    const rMin = -100, rMax = -20;
+
+    // grid + axes
+    ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 1*dpr;
+    ctx.font = `${10*dpr}px monospace`; ctx.fillStyle = '#64748b';
+    for (let r = rMin; r <= rMax; r += 10){
+      const y = padT + (rMax - r)/(rMax - rMin) * (h - padT - padB);
+      ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+      ctx.fillText(r+'', 4*dpr, y + 4*dpr);
+    }
+    for (let sec = 0; sec <= 60; sec += 10){
+      const x = padL + sec/60 * (w - padL - padR);
+      ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, h - padB); ctx.stroke();
+      ctx.fillText(`-${60-sec}s`, x - 10*dpr, h - 8*dpr);
+    }
+
+    // series
+    for (const s of series.values()){
+      const color = colorFor(s.mac);
+      const isS3  = s.board === 'S3';
+      ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = 1.5*dpr;
+      ctx.setLineDash(isS3 ? [] : [6*dpr, 4*dpr]);
+
+      // line
+      s.cssPts.length = 0;
+      ctx.beginPath();
+      let started = false;
+      for (const p of s.pts){
+        if (p.t < tMin) continue;
+        const x = padL + (p.t - tMin)/(tMax - tMin) * (w - padL - padR);
+        const y = padT + (rMax - p.r)/(rMax - rMin) * (h - padT - padB);
+        if (!started){ ctx.moveTo(x,y); started = true; }
+        else ctx.lineTo(x,y);
+        s.cssPts.push({ x: x/dpr, y: y/dpr, t: p.t, r: p.r });
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // markers (one per point so hover hits anywhere on the line)
+      const sz = 2.5*dpr;
+      for (const cp of s.cssPts){
+        drawMarker(ctx, s.board, cp.x*dpr, cp.y*dpr, sz);
+      }
+    }
+  }
+
+  // ── Hover tooltip (hit-test in CSS pixels) ──
+  cv.addEventListener('mousemove', e=>{
+    const rect = cv.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+    let best = null, bestD = 14;
+    for (const s of series.values()){
+      for (const cp of s.cssPts){
+        const d = Math.hypot(cp.x - mx, cp.y - my);
+        if (d < bestD){ bestD = d; best = { s, cp }; }
+      }
+    }
+    if (!best){ tip.style.display = 'none'; return; }
+
+    const { s, cp } = best;
+    const ago = ((performance.now() - cp.t)/1000).toFixed(1);
+    const wallTime = new Date(Date.now() - (performance.now() - cp.t))
+                       .toLocaleTimeString();
+    const boardLabel = s.board === 'S3' ? 'S3' : 'WROVER';
+    const cls        = s.board === 'S3' ? 's3' : 'wr';
+    tip.innerHTML =
+      `<span class="pill ${cls}">${boardLabel}</span> `+
+      `<b style="color:${colorFor(s.mac)}">${s.mac}</b><br>`+
+      `RSSI: <b>${cp.r}</b> dBm<br>`+
+      `${wallTime} &nbsp;<span style="color:#94a3b8">(${ago}s ago)</span>`;
+    tip.style.display = 'block';
+
+    // clamp inside the wrap
+    const wrap = cv.parentElement.getBoundingClientRect();
+    let tx = mx + 14, ty = my + 14;
+    const tw = tip.offsetWidth, th = tip.offsetHeight;
+    if (tx + tw > wrap.width)  tx = mx - tw - 14;
+    if (ty + th > wrap.height) ty = my - th - 14;
+    tip.style.left = tx + 'px';
+    tip.style.top  = ty + 'px';
+  });
+  cv.addEventListener('mouseleave', ()=>{ tip.style.display = 'none'; });
+
+  return { add, draw, clear, colorFor };
+})();
+function pushChart(boardKey, mac, t, r){ chart.add(boardKey, mac, t, r); }
+
+/* ──────────── Render tick ──────────── */
+function tick(){
+  renderStats();
+  renderSummary();
+  renderTable();
+  renderMacCloud();
+  renderLog();
+  chart.draw();
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+
+/* ──────────── Buttons ──────────── */
+async function userConnect(boardKey){
+  const port = await requestPortFor(boardKey);
+  if (port) await openAndStream(boardKey, port);
+}
+$('connectS3').onclick    = ()=>userConnect('S3');
+$('connectWr').onclick    = ()=>userConnect('WR');
+$('disconnectS3').onclick = ()=>disconnect('S3');
+$('disconnectWr').onclick = ()=>disconnect('WR');
+$('forgetS3').onclick     = ()=>forgetPort('S3');
+$('forgetWr').onclick     = ()=>forgetPort('WR');
+
+function clearAllData(){
+  for (const k of ['S3','WR']){
+    state[k].raw = 0; state[k].filt = 0;
+    state[k].byMac.clear(); state[k].rateBuf.length = 0;
+  }
+  state.events.length = 0;
+  state.firstSeen.clear();
+  state.startMs = null;
+  state.collectStartMs = null;
+  state.collectStopMs  = null;
+  logBuf.length = 0;
+  chart.clear();
+  lastCloudSig = '';
+}
+
+$('reset').onclick = ()=>{
+  if (!confirm('Reset all captured data?')) return;
+  state.collecting = false;
+  $('toggleCollect').textContent = '▶ Start';
+  $('toggleCollect').className = 'start';
+  clearAllData();
+};
+
+$('toggleCollect').onclick = ()=>{
+  if (state.collecting){
+    state.collecting = false;
+    state.collectStopMs = performance.now();
+    $('toggleCollect').textContent = '▶ Resume';
+    $('toggleCollect').className = 'start';
+  } else {
+    // First press (or after reset): clear and start fresh.
+    // Subsequent presses ("Resume"): keep data, just resume collecting.
+    if (!state.collectStartMs){
+      clearAllData();
+      state.collectStartMs = performance.now();
+    } else {
+      state.collectStopMs = null;
+    }
+    state.collecting = true;
+    $('toggleCollect').textContent = '■ Stop';
+    $('toggleCollect').className = 'stop';
+  }
+};
+
+/* ──────────── Settings persistence (localStorage) ──────────── */
+const SETTINGS_KEY = 'ble-scan-compare-v1';
+function saveSettings(){
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({
+      filterMode:    $('filterMode').value,
+      rssiThreshold: $('rssiThreshold').value,
+      macFilter:     $('macFilter').value,
+      pairOnly:      $('pairOnly').value,
+    }));
+  } catch{}
+}
+function loadSettings(){
+  try {
+    const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
+    if (s.filterMode)               $('filterMode').value    = s.filterMode;
+    if (s.rssiThreshold)            $('rssiThreshold').value = s.rssiThreshold;
+    if (typeof s.macFilter==='string') $('macFilter').value  = s.macFilter;
+    if (s.pairOnly)                 $('pairOnly').value      = s.pairOnly;
+  } catch{}
+}
+loadSettings();
+['filterMode','rssiThreshold','macFilter','pairOnly'].forEach(id=>{
+  $(id).addEventListener('input',  saveSettings);
+  $(id).addEventListener('change', saveSettings);
+});
+
+/* ──────────── MAC chip cloud (click-to-toggle filter) ──────────── */
+let lastCloudSig = '';
+function renderMacCloud(){
+  const all = new Set([...state.S3.byMac.keys(), ...state.WR.byMac.keys()]);
+  if (all.size === 0){
+    if (lastCloudSig === '∅') return;
+    lastCloudSig = '∅';
+    $('macCloud').innerHTML = '<span class="hint">— none yet —</span>';
+    return;
+  }
+  const filterSet = getMacSet();
+  const macs = [...all].sort();
+  const sig = macs.join(',') + '|' + [...filterSet].sort().join(',');
+  if (sig === lastCloudSig) return;
+  lastCloudSig = sig;
+
+  $('macCloud').innerHTML = macs.map(m=>{
+    const sel = filterSet.has(m);
+    const c   = chart.colorFor(m);
+    const cnt = (state.S3.byMac.get(m)?.count || 0) + (state.WR.byMac.get(m)?.count || 0);
+    return `<button class="mac-chip${sel?' sel':''}" data-mac="${m}"
+                    style="border-color:${c};color:${sel?'#fff':c};background:${sel?c:'transparent'}">`+
+           `${m}<span class="cnt">${cnt}</span></button>`;
+  }).join('');
+}
+
+$('macCloud').addEventListener('click', e=>{
+  const btn = e.target.closest('.mac-chip'); if (!btn) return;
+  const mac = btn.dataset.mac;
+  const cur = new Set(getMacSet());
+  if (cur.has(mac)) cur.delete(mac); else cur.add(mac);
+  $('macFilter').value = [...cur].join('\n');
+  saveSettings();
+  lastCloudSig = '';   // force re-render to update highlight
+});
+$('macSelectAll').onclick = ()=>{
+  const all = new Set([...state.S3.byMac.keys(), ...state.WR.byMac.keys()]);
+  $('macFilter').value = [...all].sort().join('\n');
+  saveSettings(); lastCloudSig = '';
+};
+$('macClear').onclick = ()=>{
+  $('macFilter').value = ''; saveSettings(); lastCloudSig = '';
+};
+
+$('exportCsv').onclick = ()=>{
+  const rows = [['ts_ms','board','mac','rssi','raw_hex']];
+  for (const e of state.events){
+    rows.push([
+      Math.round(e.ts),
+      e.board,
+      e.mac,
+      e.rssi,
+      e.hex,
+    ]);
+  }
+  const csv = rows.map(r => r.join(',')).join('\n');
+  const blob = new Blob([csv], { type:'text/csv' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  const ts = new Date().toISOString().replace(/[:.]/g,'-').slice(0,19);
+  a.download = `ble_compare_${ts}.csv`;
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href), 1000);
+};
+
+/* ──────────── Auto-connect on page load ────────────
+   Once you've granted permission once via "Connect", the browser remembers
+   the port for this origin (file://...).  Next reload, we re-open it
+   automatically — no clicks needed.                                   */
+window.addEventListener('load', ()=>{ autoConnectKnownPorts(); });
+</script>
+</body>
+</html>

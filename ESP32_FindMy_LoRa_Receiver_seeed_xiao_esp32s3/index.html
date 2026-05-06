@@ -1,0 +1,588 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<title>FindMy LoRa Receiver</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<style>
+:root {
+  --bg:      #0f1117;
+  --surface: #1a1d2e;
+  --border:  #2a2d3e;
+  --accent:  #6c63ff;
+  --cyan:    #00d4ff;
+  --text:    #e0e0e0;
+  --dim:     #7788aa;
+  --green:   #00ff9f;
+  --orange:  #ffa502;
+  --red:     #ff4757;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  font-family: 'Consolas', 'Courier New', monospace;
+  background: var(--bg); color: var(--text);
+  height: 100vh; display: flex; flex-direction: column; overflow: hidden;
+}
+
+/* ── Header ───────────────────────────────────────────── */
+#hdr {
+  display: flex; align-items: center; gap: 12px;
+  padding: 8px 16px; background: var(--surface);
+  border-bottom: 1px solid var(--border); flex-shrink: 0;
+}
+#hdr h1 { font-size: 14px; color: var(--accent); flex: 1; letter-spacing: 1px; }
+#status { font-size: 11px; color: var(--dim); white-space: nowrap; }
+#status.ok  { color: var(--green); }
+#status.err { color: var(--red); }
+.btn {
+  padding: 5px 13px; border: 1px solid var(--border); border-radius: 4px;
+  background: var(--surface); color: var(--text); cursor: pointer;
+  font-size: 12px; font-family: inherit; white-space: nowrap;
+}
+.btn:hover { border-color: var(--accent); color: var(--accent); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.primary:hover { background: #5a52e0; }
+.btn:disabled { opacity: .4; cursor: not-allowed; }
+
+/* ── Layout ───────────────────────────────────────────── */
+#main { display: flex; flex: 1; overflow: hidden; }
+
+/* ── Sidebar ──────────────────────────────────────────── */
+#sidebar {
+  width: 210px; background: var(--surface);
+  border-right: 1px solid var(--border);
+  display: flex; flex-direction: column; overflow: hidden; flex-shrink: 0;
+}
+#sb-hdr {
+  padding: 8px 12px; font-size: 10px; color: var(--dim);
+  text-transform: uppercase; letter-spacing: 1px;
+  border-bottom: 1px solid var(--border); flex-shrink: 0;
+}
+#mac-list { flex: 1; overflow-y: auto; }
+.mac-item {
+  padding: 9px 12px; cursor: pointer;
+  border-bottom: 1px solid var(--border); transition: background .1s;
+  border-left: 3px solid transparent;
+}
+.mac-item:hover { background: rgba(108,99,255,.1); }
+.mac-item.sel   { background: rgba(108,99,255,.18); border-left-color: var(--accent); }
+.mac-addr { font-size: 11px; font-weight: bold; }
+.mac-meta { font-size: 10px; color: var(--dim); margin-top: 3px; }
+
+/* ── Content ──────────────────────────────────────────── */
+#content { flex: 1; display: flex; flex-direction: column; overflow: hidden; padding: 10px; gap: 8px; }
+
+/* empty state */
+#empty {
+  flex: 1; display: flex; align-items: center;
+  justify-content: center; flex-direction: column; gap: 10px; color: var(--dim);
+}
+#empty .ico { font-size: 52px; }
+#empty p { font-size: 12px; }
+
+/* detail panel */
+#detail { display: none; flex: 1; flex-direction: column; gap: 8px; overflow: hidden; }
+
+/* stat cards */
+#stats { display: flex; gap: 8px; flex-shrink: 0; }
+.card {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 6px; padding: 7px 12px; min-width: 90px;
+}
+.card .lbl { font-size: 9px; color: var(--dim); text-transform: uppercase; letter-spacing: .5px; }
+.card .val { font-size: 17px; font-weight: bold; margin-top: 2px; }
+.card.wide { flex: 1; }
+.card.wide .val { font-size: 12px; }
+
+/* charts */
+#charts { display: flex; gap: 8px; height: 200px; flex-shrink: 0; }
+.chart-wrap {
+  flex: 1; background: var(--surface); border: 1px solid var(--border);
+  border-radius: 6px; padding: 8px; display: flex; flex-direction: column;
+}
+.chart-lbl { font-size: 10px; color: var(--dim); margin-bottom: 4px; flex-shrink: 0; }
+.chart-inner { flex: 1; position: relative; min-height: 0; }
+.chart-inner canvas { position: absolute; inset: 0; }
+
+/* table */
+#tbl-box {
+  flex: 1; background: var(--surface); border: 1px solid var(--border);
+  border-radius: 6px; display: flex; flex-direction: column; overflow: hidden; min-height: 0;
+}
+#tbl-hdr {
+  padding: 6px 12px; font-size: 10px; color: var(--dim);
+  border-bottom: 1px solid var(--border); display: flex;
+  justify-content: space-between; flex-shrink: 0;
+}
+#tbl-scroll { flex: 1; overflow-y: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 11px; }
+th {
+  position: sticky; top: 0; background: var(--surface);
+  padding: 5px 10px; text-align: left; color: var(--dim);
+  border-bottom: 1px solid var(--border); white-space: nowrap;
+}
+td { padding: 4px 10px; border-bottom: 1px solid rgba(42,45,62,.5); vertical-align: middle; }
+tr:hover td { background: rgba(108,99,255,.05); }
+.hex {
+  font-size: 9px; color: var(--dim); max-width: 260px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  cursor: pointer;
+}
+.hex:hover { color: var(--cyan); }
+
+/* rssi colours */
+.g { color: var(--green); }
+.o { color: var(--orange); }
+.r { color: var(--red); }
+
+/* scrollbar */
+::-webkit-scrollbar { width: 4px; height: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+</style>
+</head>
+<body>
+
+<!-- Header -->
+<div id="hdr">
+  <h1>📡 FindMy LoRa Receiver</h1>
+  <span id="status">● Disconnected</span>
+  <label style="font-size:11px;color:var(--dim);display:flex;align-items:center;gap:5px;cursor:pointer;user-select:none"
+         title="Only show packets whose payload contains FF 4C 00 12 19 and is exactly 31 bytes (FindMy lost-device beacon)">
+    <input type="checkbox" id="filtLost" checked> Lost only
+  </label>
+  <button class="btn primary" id="btnConn">Connect Serial</button>
+  <button class="btn" id="btnExport">Export CSV</button>
+  <button class="btn" id="btnLoad">Load CSV</button>
+  <input type="file" id="fileInput" accept=".csv" style="display:none">
+  <button class="btn" id="btnClear">Clear</button>
+  <small style="color:var(--dim);font-size:10px">Chrome / Edge only</small>
+</div>
+
+<!-- Main -->
+<div id="main">
+  <!-- Sidebar -->
+  <div id="sidebar">
+    <div id="sb-hdr">Devices &nbsp;<span id="devCount">0</span></div>
+    <div id="mac-list"></div>
+  </div>
+
+  <!-- Content -->
+  <div id="content">
+    <!-- Empty -->
+    <div id="empty">
+      <div class="ico">🔭</div>
+      <p>Connect serial port, then click a device on the left</p>
+      <p style="font-size:10px">Baud rate 921600 · Format: [RX] rssi=… snr=… | timestamp,mac,rssi,hex</p>
+    </div>
+
+    <!-- Detail -->
+    <div id="detail">
+      <!-- Stat cards -->
+      <div id="stats">
+        <div class="card">
+          <div class="lbl">Packets</div>
+          <div class="val" id="sPkts">0</div>
+        </div>
+        <div class="card">
+          <div class="lbl">LoRa RSSI avg</div>
+          <div class="val" id="sRxRssi">—</div>
+        </div>
+        <div class="card">
+          <div class="lbl">LoRa SNR avg</div>
+          <div class="val" id="sSnr">—</div>
+        </div>
+        <div class="card">
+          <div class="lbl">BLE RSSI avg</div>
+          <div class="val" id="sSRssi">—</div>
+        </div>
+        <div class="card wide">
+          <div class="lbl">Selected MAC</div>
+          <div class="val" id="sMac">—</div>
+        </div>
+      </div>
+
+      <!-- Charts -->
+      <div id="charts">
+        <div class="chart-wrap">
+          <div class="chart-lbl">RSSI (dBm) — <span style="color:var(--accent)">■ LoRa RX</span> &nbsp; <span style="color:var(--cyan)">-- BLE Scanner</span></div>
+          <div class="chart-inner"><canvas id="cRssi"></canvas></div>
+        </div>
+        <div class="chart-wrap">
+          <div class="chart-lbl">LoRa SNR (dB)</div>
+          <div class="chart-inner"><canvas id="cSnr"></canvas></div>
+        </div>
+      </div>
+
+      <!-- Table -->
+      <div id="tbl-box">
+        <div id="tbl-hdr">
+          <span>Packet Log (newest first)</span>
+          <span id="tblCount"></span>
+        </div>
+        <div id="tbl-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Time (s)</th>
+                <th>LoRa RSSI</th>
+                <th>LoRa SNR</th>
+                <th>BLE RSSI</th>
+                <th>Raw Payload</th>
+              </tr>
+            </thead>
+            <tbody id="tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div><!-- /detail -->
+  </div><!-- /content -->
+</div><!-- /main -->
+
+<script>
+'use strict';
+
+// ── Constants ──────────────────────────────────────────────────────
+const MAX_PKT   = 500;   // max packets stored per device
+const MAX_CHART = 200;   // max chart data points
+const MAX_ROWS  = 100;   // max table rows
+
+// ── State ──────────────────────────────────────────────────────────
+const devs = {};          // { mac: { pkts:[], firstSeen, lastSeen } }
+let selMac    = null;
+let chartRssi = null;
+let chartSnr  = null;
+let port      = null;
+let reader    = null;
+
+// ── Parse ──────────────────────────────────────────────────────────
+// Input:  "[RX] rssi=-72 snr=5.5 | 1317586,cc:c4:cc:0a:a6:cd,-50,0x1EFF4C..."
+const RX_RE = /\[RX\] rssi=([-\d.]+) snr=([-\d.]+) \| (\d+),([0-9a-f:]+),([-\d]+),(0x[0-9A-F]+)/i;
+
+function parseLine(line) {
+  const m = line.match(RX_RE);
+  if (!m) return null;
+  return {
+    rxRssi:      parseFloat(m[1]),
+    snr:         parseFloat(m[2]),
+    ts:          parseInt(m[3]),      // microseconds from scanner
+    mac:         m[4].toLowerCase(),
+    scanRssi:    parseInt(m[5]),
+    hex:         m[6],
+    t:           Date.now(),
+  };
+}
+
+// ── Data ──────────────────────────────────────────────────────────
+function addPkt(p) {
+  const isNew = !devs[p.mac];
+  if (isNew) devs[p.mac] = { pkts: [], firstSeen: p.t, lastSeen: 0 };
+  const d = devs[p.mac];
+  d.pkts.push(p);
+  d.lastSeen = p.t;
+  if (d.pkts.length > MAX_PKT) d.pkts.shift();
+
+  if (isNew) sidebarAdd(p.mac);
+  sidebarUpdate(p.mac);
+  document.getElementById('devCount').textContent = visibleDevCount();
+  if (p.mac === selMac) renderDetail();
+}
+
+function avg(pkts, fn) {
+  if (!pkts.length) return NaN;
+  return pkts.reduce((s, p) => s + fn(p), 0) / pkts.length;
+}
+
+// ── FindMy lost-device filter ─────────────────────────────────────
+// Match the C-side isFindMyLostDevice(): payload contains FF 4C 00 12 19
+// AND total payload length == 31 bytes (62 hex chars).
+function isLost(hex) {
+  if (!hex) return false;
+  const h = (hex.toUpperCase().startsWith('0X') ? hex.slice(2) : hex).toUpperCase();
+  return h.length === 62 && h.includes('FF4C001219');
+}
+function filterEnabled() {
+  const el = document.getElementById('filtLost');
+  return el ? el.checked : false;
+}
+function visiblePkts(d) {
+  return filterEnabled() ? d.pkts.filter(p => isLost(p.hex)) : d.pkts;
+}
+function visibleDevCount() {
+  let n = 0;
+  for (const m in devs) if (visiblePkts(devs[m]).length > 0) n++;
+  return n;
+}
+
+// ── Sidebar ────────────────────────────────────────────────────────
+function sidebarAdd(mac) {
+  const el = document.createElement('div');
+  el.className = 'mac-item';
+  el.id = 'mi_' + mac.replace(/:/g, '');
+  el.innerHTML = `<div class="mac-addr">${mac}</div>
+                  <div class="mac-meta" id="mm_${mac.replace(/:/g,'')}"></div>`;
+  el.onclick = () => selectMac(mac);
+  document.getElementById('mac-list').appendChild(el);
+}
+
+function sidebarUpdate(mac) {
+  const d    = devs[mac];
+  const item = document.getElementById('mi_' + mac.replace(/:/g, ''));
+  const meta = document.getElementById('mm_' + mac.replace(/:/g, ''));
+  if (!item || !meta) return;
+
+  const pkts = visiblePkts(d);
+
+  // hide rows with 0 visible packets when filter is on
+  if (filterEnabled() && pkts.length === 0) {
+    item.style.display = 'none';
+    return;
+  }
+  item.style.display = '';
+
+  const rx = avg(pkts, p => p.rxRssi);
+  const sc = avg(pkts, p => p.scanRssi);
+  meta.innerHTML =
+    `${pkts.length} pkts<br>` +
+    `<span style="color:var(--dim)">LoRa </span><span class="${rssiCls(rx)}">${isNaN(rx)?'—':rx.toFixed(0)}</span>` +
+    `<span style="color:var(--dim)"> dBm &nbsp; BLE </span><span class="${rssiCls(sc)}">${isNaN(sc)?'—':sc.toFixed(0)}</span>` +
+    `<span style="color:var(--dim)"> dBm</span>`;
+}
+
+function rssiCls(v) { return v > -70 ? 'g' : v > -90 ? 'o' : 'r'; }
+
+// ── Select device ─────────────────────────────────────────────────
+function selectMac(mac) {
+  document.querySelectorAll('.mac-item').forEach(e => e.classList.remove('sel'));
+  const el = document.getElementById('mi_' + mac.replace(/:/g, ''));
+  if (el) el.classList.add('sel');
+  selMac = mac;
+
+  document.getElementById('empty').style.display  = 'none';
+  document.getElementById('detail').style.display = 'flex';
+
+  initCharts();
+  renderDetail();
+}
+
+// ── Charts ─────────────────────────────────────────────────────────
+const CHART_OPTS = {
+  responsive: true, maintainAspectRatio: false, animation: false,
+  plugins: { legend: { display: false } },
+  scales: {
+    x: { ticks: { color:'#7788aa', font:{size:9}, maxTicksLimit:7 }, grid:{color:'#2a2d3e'} },
+    y: { ticks: { color:'#7788aa', font:{size:9} },                  grid:{color:'#2a2d3e'} },
+  },
+};
+
+function initCharts() {
+  if (chartRssi) { chartRssi.destroy(); chartRssi = null; }
+  if (chartSnr)  { chartSnr.destroy();  chartSnr  = null; }
+
+  chartRssi = new Chart(document.getElementById('cRssi'), {
+    type: 'line',
+    data: { labels: [], datasets: [
+      { label:'LoRa RSSI',    data:[], borderColor:'#6c63ff', borderWidth:1.5, pointRadius:2, tension:.3, fill:false },
+      { label:'BLE RSSI',     data:[], borderColor:'#00d4ff', borderWidth:1.5, pointRadius:2, tension:.3, fill:false, borderDash:[4,3] },
+    ]},
+    options: structuredClone(CHART_OPTS),
+  });
+
+  chartSnr = new Chart(document.getElementById('cSnr'), {
+    type: 'line',
+    data: { labels: [], datasets: [
+      { label:'LoRa SNR', data:[], borderColor:'#00ff9f', borderWidth:1.5, pointRadius:2, tension:.3, fill:false },
+    ]},
+    options: structuredClone(CHART_OPTS),
+  });
+}
+
+// ── Render detail ─────────────────────────────────────────────────
+function renderDetail() {
+  const d = devs[selMac];
+  if (!d) return;
+  const pkts = visiblePkts(d);
+
+  // stats
+  const totalLabel = filterEnabled() ? `${pkts.length} / ${d.pkts.length}` : `${pkts.length}`;
+  document.getElementById('sPkts').textContent  = totalLabel;
+  document.getElementById('sMac').textContent   = selMac;
+  const aRx = avg(pkts, p => p.rxRssi);
+  const aSnr = avg(pkts, p => p.snr);
+  const aSc  = avg(pkts, p => p.scanRssi);
+  document.getElementById('sRxRssi').textContent = isNaN(aRx)  ? '—' : aRx.toFixed(1)  + ' dBm';
+  document.getElementById('sSnr').textContent    = isNaN(aSnr) ? '—' : aSnr.toFixed(1) + ' dB';
+  document.getElementById('sSRssi').textContent  = isNaN(aSc)  ? '—' : aSc.toFixed(1)  + ' dBm';
+
+  // charts
+  const slice  = pkts.slice(-MAX_CHART);
+  const labels = slice.map(p => (p.ts / 1e6).toFixed(1) + 's');
+  chartRssi.data.labels            = labels;
+  chartRssi.data.datasets[0].data = slice.map(p => p.rxRssi);
+  chartRssi.data.datasets[1].data = slice.map(p => p.scanRssi);
+  chartRssi.update('none');
+  chartSnr.data.labels            = labels;
+  chartSnr.data.datasets[0].data  = slice.map(p => p.snr);
+  chartSnr.update('none');
+
+  // table (newest first)
+  document.getElementById('tblCount').textContent =
+    filterEnabled() ? `${pkts.length} lost / ${d.pkts.length} total` : `${pkts.length} total`;
+  const rows = pkts.slice(-MAX_ROWS).reverse();
+  document.getElementById('tbody').innerHTML = rows.map(p => `
+    <tr>
+      <td>${(p.ts/1e6).toFixed(3)}</td>
+      <td class="${rssiCls(p.rxRssi)}">${p.rxRssi}</td>
+      <td>${p.snr.toFixed(1)}</td>
+      <td class="${rssiCls(p.scanRssi)}">${p.scanRssi}</td>
+      <td class="hex" title="Click to copy" onclick="copy('${p.hex}')">${p.hex}</td>
+    </tr>`).join('');
+}
+
+function copy(text) {
+  navigator.clipboard.writeText(text).catch(() => {});
+}
+
+// ── Serial ─────────────────────────────────────────────────────────
+let lineBuf = '';
+
+async function connect() {
+  if (port) { await doDisconnect(); return; }
+  try {
+    port = await navigator.serial.requestPort();
+    await port.open({ baudRate: 921600 });
+    setStatus('ok', '● Connected');
+    document.getElementById('btnConn').textContent = 'Disconnect';
+    readLoop();
+  } catch (e) {
+    setStatus('err', '● ' + e.message);
+    port = null;
+  }
+}
+
+async function doDisconnect() {
+  try { if (reader) { await reader.cancel(); reader.releaseLock(); reader = null; } } catch {}
+  try { if (port)   { await port.close();   port = null; } } catch {}
+  setStatus('', '● Disconnected');
+  document.getElementById('btnConn').textContent = 'Connect Serial';
+}
+
+async function readLoop() {
+  const dec = new TextDecoder();
+  reader = port.readable.getReader();
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      lineBuf += dec.decode(value, { stream: true });
+      const lines = lineBuf.split('\n');
+      lineBuf = lines.pop();          // keep incomplete tail
+      for (const ln of lines) {
+        const p = parseLine(ln.trim());
+        if (p) addPkt(p);
+      }
+    }
+  } catch (e) {
+    if (port) setStatus('err', '● Read error: ' + e.message);
+  }
+  await doDisconnect();
+}
+
+function setStatus(cls, text) {
+  const el = document.getElementById('status');
+  el.className = cls;
+  el.textContent = text;
+}
+
+// ── CSV Export / Load ──────────────────────────────────────────────
+const CSV_HEADER = 'wall_time,ts_us,mac,lora_rssi,lora_snr,ble_rssi,raw_hex';
+
+function exportCSV() {
+  const all = [];
+  for (const mac in devs) all.push(...devs[mac].pkts);
+  if (!all.length) { alert('No data to export'); return; }
+  all.sort((a, b) => a.t - b.t);
+
+  const lines = [CSV_HEADER];
+  for (const p of all) {
+    lines.push(`${p.t},${p.ts},${p.mac},${p.rxRssi},${p.snr},${p.scanRssi},${p.hex}`);
+  }
+  const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
+  const url  = URL.createObjectURL(blob);
+  const a    = document.createElement('a');
+  const ts   = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  a.href = url;
+  a.download = `findmy_${ts}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function loadCSV(file) {
+  const r = new FileReader();
+  r.onload = e => {
+    const txt = e.target.result;
+    const lines = txt.split(/\r?\n/).filter(l => l.trim());
+    if (!lines.length) return;
+    const header = lines[0].toLowerCase();
+    const start = header.startsWith('wall_time') ? 1 : 0;
+    let added = 0;
+    for (let i = start; i < lines.length; i++) {
+      const c = lines[i].split(',');
+      if (c.length < 7) continue;
+      addPkt({
+        t:        parseInt(c[0]),
+        ts:       parseInt(c[1]),
+        mac:      c[2].toLowerCase(),
+        rxRssi:   parseFloat(c[3]),
+        snr:      parseFloat(c[4]),
+        scanRssi: parseInt(c[5]),
+        hex:      c[6].trim(),
+      });
+      added++;
+    }
+    setStatus('ok', `● Loaded ${added} packets from ${file.name}`);
+  };
+  r.readAsText(file);
+}
+
+// ── Controls ───────────────────────────────────────────────────────
+document.getElementById('btnConn').onclick  = connect;
+
+document.getElementById('filtLost').onchange = () => {
+  // Re-evaluate every sidebar row's visibility / stats
+  for (const mac in devs) sidebarUpdate(mac);
+  document.getElementById('devCount').textContent = visibleDevCount();
+  // If selected MAC is now hidden by filter, keep panel but stats will re-render empty
+  if (selMac) renderDetail();
+};
+
+document.getElementById('btnExport').onclick = exportCSV;
+
+document.getElementById('btnLoad').onclick = () =>
+  document.getElementById('fileInput').click();
+
+document.getElementById('fileInput').onchange = e => {
+  const f = e.target.files[0];
+  if (f) loadCSV(f);
+  e.target.value = '';   // allow re-loading same file
+};
+
+document.getElementById('btnClear').onclick = () => {
+  Object.keys(devs).forEach(k => delete devs[k]);
+  document.getElementById('mac-list').innerHTML = '';
+  document.getElementById('devCount').textContent = '0';
+  selMac = null;
+  document.getElementById('empty').style.display  = 'flex';
+  document.getElementById('detail').style.display = 'none';
+  if (chartRssi) { chartRssi.destroy(); chartRssi = null; }
+  if (chartSnr)  { chartSnr.destroy();  chartSnr  = null; }
+};
+
+// ── Web Serial check ───────────────────────────────────────────────
+if (!('serial' in navigator)) {
+  setStatus('err', '● Web Serial API not supported — use Chrome or Edge');
+  document.getElementById('btnConn').disabled = true;
+}
+</script>
+</body>
+</html>
