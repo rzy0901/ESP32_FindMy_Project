@@ -31,9 +31,9 @@ body {
   border-bottom: 1px solid var(--border); flex-shrink: 0;
 }
 #hdr h1 { font-size: 14px; color: var(--accent); flex: 1; letter-spacing: 1px; }
-#status { font-size: 11px; color: var(--dim); white-space: nowrap; }
-#status.ok  { color: var(--green); }
-#status.err { color: var(--red); }
+#statusRx, #statusGt { font-size: 11px; color: var(--dim); white-space: nowrap; }
+#statusRx.ok, #statusGt.ok  { color: var(--green); }
+#statusRx.err, #statusGt.err { color: var(--red); }
 .btn {
   padding: 5px 13px; border: 1px solid var(--border); border-radius: 4px;
   background: var(--surface); color: var(--text); cursor: pointer;
@@ -59,15 +59,59 @@ body {
   border-bottom: 1px solid var(--border); flex-shrink: 0;
 }
 #mac-list { flex: 1; overflow-y: auto; }
-.mac-item {
+
+/* MAC search + sort controls, sit between header and list */
+#mac-ctrl {
+  padding: 4px 8px 6px; display: flex; flex-direction: column; gap: 4px;
+  border-bottom: 1px solid var(--border); flex-shrink: 0;
+}
+#mac-ctrl input, #mac-ctrl select {
+  font-family: inherit; font-size: 10px;
+  background: var(--bg); color: var(--text);
+  border: 1px solid var(--border); border-radius: 3px;
+  padding: 3px 6px; outline: none; width: 100%;
+}
+#mac-ctrl input:focus, #mac-ctrl select:focus { border-color: var(--accent); }
+.mac-item, .dev-item {
   padding: 9px 12px; cursor: pointer;
   border-bottom: 1px solid var(--border); transition: background .1s;
   border-left: 3px solid transparent;
+  position: relative;
 }
-.mac-item:hover { background: rgba(108,99,255,.1); }
-.mac-item.sel   { background: rgba(108,99,255,.18); border-left-color: var(--accent); }
+.mac-item:hover, .dev-item:hover { background: rgba(108,99,255,.1); }
+.mac-item.sel, .dev-item.sel { background: rgba(108,99,255,.18); border-left-color: var(--accent); }
 .mac-addr { font-size: 11px; font-weight: bold; }
 .mac-meta { font-size: 10px; color: var(--dim); margin-top: 3px; }
+/* Devices section uses a slight tint so it visually separates from raw MACs */
+#dev-list .dev-item { background: rgba(0,255,159,.04); }
+#dev-list .dev-item:hover { background: rgba(0,255,159,.10); }
+#dev-list .dev-item .mac-addr { color: var(--green); }
+/* Alias badge next to MAC addr when MAC is assigned to a device */
+.alias-badge {
+  display: inline-block; font-size: 9px; font-weight: normal;
+  color: var(--green); background: rgba(0,255,159,.10);
+  padding: 1px 5px; border-radius: 3px; margin-left: 6px;
+}
+/* Tiny assign button (always present on each MAC row); clicked → prompt */
+.assign-btn {
+  position: absolute; top: 6px; right: 8px;
+  font-size: 11px; cursor: pointer; opacity: .35;
+  padding: 2px 4px; border-radius: 3px;
+  background: var(--surface); user-select: none;
+}
+.mac-item:hover .assign-btn { opacity: .9; }
+.assign-btn:hover { background: var(--border); opacity: 1; }
+/* Device row actions: ✕ delete + ⭐ focus, both absolute-positioned */
+.dev-actions {
+  position: absolute; top: 5px; right: 6px;
+  display: flex; gap: 2px; align-items: center;
+}
+.dev-actions span {
+  font-size: 13px; cursor: pointer; padding: 2px 5px;
+  border-radius: 3px; opacity: .65; user-select: none;
+}
+.dev-actions span:hover { opacity: 1; background: var(--border); }
+.dev-actions .dev-star { opacity: .9; }
 
 /* ── Content ──────────────────────────────────────────── */
 #content { flex: 1; display: flex; flex-direction: column; overflow: hidden; padding: 10px; gap: 8px; }
@@ -94,11 +138,18 @@ body {
 .card.wide { flex: 1; }
 .card.wide .val { font-size: 12px; }
 
-/* charts */
-#charts { display: flex; gap: 8px; height: 200px; flex-shrink: 0; }
+/* charts — 2×2 grid: LoRa-related charts in row 1, BLE-related in row 2 */
+#charts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  flex-shrink: 0;
+  height: 360px;   /* 2 rows × 180px each (minus gap) */
+}
 .chart-wrap {
-  flex: 1; background: var(--surface); border: 1px solid var(--border);
+  background: var(--surface); border: 1px solid var(--border);
   border-radius: 6px; padding: 8px; display: flex; flex-direction: column;
+  min-height: 0;
 }
 .chart-lbl { font-size: 10px; color: var(--dim); margin-bottom: 4px; flex-shrink: 0; }
 .chart-inner { flex: 1; position: relative; min-height: 0; }
@@ -146,12 +197,17 @@ tr:hover td { background: rgba(108,99,255,.05); }
 <!-- Header -->
 <div id="hdr">
   <h1>📡 FindMy LoRa Receiver</h1>
-  <span id="status">● Disconnected</span>
+  <span id="statusRx" title="LoRa Receiver USB (921600 baud)">● RX disc</span>
+  <span id="statusGt" title="Ground Truth WROVER USB (115200 baud, sits next to lost device)">● GT disc</span>
+  <span id="bridge" title="Bridge heartbeat (HB frames over LoRa)" style="font-size:11px;color:var(--dim);white-space:nowrap"></span>
+  <span id="overallStats" title="Aggregate delivery rate: RX lost beacons / GT lost beacons (across all MACs)" style="font-size:11px;color:var(--dim);white-space:nowrap"></span>
   <label style="font-size:11px;color:var(--dim);display:flex;align-items:center;gap:5px;cursor:pointer;user-select:none"
          title="Only show packets whose payload contains FF 4C 00 12 19 and is exactly 31 bytes (FindMy lost-device beacon)">
     <input type="checkbox" id="filtLost" checked> Lost only
   </label>
-  <button class="btn primary" id="btnConn">Connect Serial</button>
+  <button class="btn" id="btnConnRx" title="Connect to LoRa Receiver (921600)">Connect RX</button>
+  <button class="btn" id="btnConnGt" title="Connect to Ground Truth WROVER (115200)">Connect GT</button>
+  <button class="btn primary" id="btnRec" title="Start: wipes all stats and begins fresh recording (so RX and GT count from the same moment). Stop: pauses, keeps data.">▶ Start</button>
   <button class="btn" id="btnExport">Export CSV</button>
   <button class="btn" id="btnLoad">Load CSV</button>
   <input type="file" id="fileInput" accept=".csv" style="display:none">
@@ -163,7 +219,25 @@ tr:hover td { background: rgba(108,99,255,.05); }
 <div id="main">
   <!-- Sidebar -->
   <div id="sidebar">
-    <div id="sb-hdr">Devices &nbsp;<span id="devCount">0</span></div>
+    <div id="sb-hdr" title="User-defined logical devices: each groups one or more MACs (a device's MAC rotates every ~15 min, so you assign rotations to the same device).">
+      Devices &nbsp;<span id="aliasCount">0</span>
+    </div>
+    <div id="dev-list"></div>
+    <div id="sb-hdr" style="margin-top:4px" title="All MAC addresses heard on RX or GT. Click 📎 next to a MAC to assign it to a device.">
+      MACs &nbsp;<span id="devCount">0</span>
+    </div>
+    <div id="mac-ctrl">
+      <input id="macSearch" type="search" placeholder="🔍 filter MAC..." spellcheck="false" autocomplete="off">
+      <select id="macSort" title="Sort the MAC list by signal strength to surface rotation candidates">
+        <option value="">sort: first-seen</option>
+        <option value="lora-desc">LoRa RSSI ↓ (strong first)</option>
+        <option value="lora-asc">LoRa RSSI ↑ (weak first)</option>
+        <option value="drone-desc">Drone BLE ↓</option>
+        <option value="drone-asc">Drone BLE ↑</option>
+        <option value="gt-desc">GT BLE ↓</option>
+        <option value="gt-asc">GT BLE ↑</option>
+      </select>
+    </div>
     <div id="mac-list"></div>
   </div>
 
@@ -172,8 +246,8 @@ tr:hover td { background: rgba(108,99,255,.05); }
     <!-- Empty -->
     <div id="empty">
       <div class="ico">🔭</div>
-      <p>Connect serial port, then click a device on the left</p>
-      <p style="font-size:10px">Baud rate 921600 · Format: [RX] rssi=… snr=… | timestamp,mac,rssi,hex</p>
+      <p>Connect RX / GT, click <b>▶ Start</b> to record, then pick a device</p>
+      <p style="font-size:10px">Bridge HB is shown immediately; per-MAC stats only accumulate while recording</p>
     </div>
 
     <!-- Detail -->
@@ -181,8 +255,16 @@ tr:hover td { background: rgba(108,99,255,.05); }
       <!-- Stat cards -->
       <div id="stats">
         <div class="card">
-          <div class="lbl">Packets</div>
+          <div class="lbl">RX / GT</div>
           <div class="val" id="sPkts">0</div>
+        </div>
+        <div class="card" title="Receiver count / Ground Truth count for this MAC">
+          <div class="lbl">Delivery</div>
+          <div class="val" id="sDeliv">—</div>
+        </div>
+        <div class="card" title="Lost beacons: GT heard but RX never got. Combines any cause (BLE miss at drone / Bridge queue full / LoRa OTA loss).">
+          <div class="lbl">Lost pkts</div>
+          <div class="val" id="sLost">—</div>
         </div>
         <div class="card">
           <div class="lbl">LoRa RSSI avg</div>
@@ -192,9 +274,13 @@ tr:hover td { background: rgba(108,99,255,.05); }
           <div class="lbl">LoRa SNR avg</div>
           <div class="val" id="sSnr">—</div>
         </div>
-        <div class="card">
-          <div class="lbl">BLE RSSI avg</div>
-          <div class="val" id="sSRssi">—</div>
+        <div class="card" title="BLE RSSI averaged from packets the drone WROVER heard (and LoRa-relayed back)">
+          <div class="lbl">Drone BLE avg</div>
+          <div class="val" id="sDroneBle">—</div>
+        </div>
+        <div class="card" title="BLE RSSI averaged from packets the GT WROVER heard directly next to the lost device">
+          <div class="lbl">GT BLE avg</div>
+          <div class="val" id="sGtBle">—</div>
         </div>
         <div class="card wide">
           <div class="lbl">Selected MAC</div>
@@ -204,13 +290,24 @@ tr:hover td { background: rgba(108,99,255,.05); }
 
       <!-- Charts -->
       <div id="charts">
-        <div class="chart-wrap">
-          <div class="chart-lbl">RSSI (dBm) — <span style="color:var(--accent)">■ LoRa RX</span> &nbsp; <span style="color:var(--cyan)">-- BLE Scanner</span></div>
-          <div class="chart-inner"><canvas id="cRssi"></canvas></div>
+        <!-- Row 1 (LoRa side): LoRa RSSI | LoRa SNR -->
+        <div class="chart-wrap" title="LoRa link RSSI: signal strength at the Receiver">
+          <div class="chart-lbl">LoRa RSSI (dBm) — <span style="color:var(--accent)">■ LoRa RX</span></div>
+          <div class="chart-inner"><canvas id="cLoRa"></canvas></div>
         </div>
         <div class="chart-wrap">
-          <div class="chart-lbl">LoRa SNR (dB)</div>
+          <div class="chart-lbl">LoRa SNR (dB) — <span style="color:var(--green)">■ LoRa RX</span></div>
           <div class="chart-inner"><canvas id="cSnr"></canvas></div>
+        </div>
+
+        <!-- Row 2 (BLE side): BLE RSSI | Delivery % -->
+        <div class="chart-wrap" title="BLE RSSI heard by the two scanners. GT sits next to the lost device (baseline); Drone is on the flying platform.">
+          <div class="chart-lbl">BLE RSSI (dBm) — <span style="color:var(--cyan)">-- Drone BLE</span> &nbsp; <span style="color:var(--orange)">-- GT BLE</span></div>
+          <div class="chart-inner"><canvas id="cBle"></canvas></div>
+        </div>
+        <div class="chart-wrap" title="Delivery rate per 10s window: RX count / GT count">
+          <div class="chart-lbl">Delivery % (10s buckets) — <span style="color:var(--green)">■ RX/GT</span></div>
+          <div class="chart-inner"><canvas id="cDeliv"></canvas></div>
         </div>
       </div>
 
@@ -227,7 +324,7 @@ tr:hover td { background: rgba(108,99,255,.05); }
                 <th>Time (s)</th>
                 <th>LoRa RSSI</th>
                 <th>LoRa SNR</th>
-                <th>BLE RSSI</th>
+                <th title="BLE RSSI heard by the drone WROVER (this column is RX-stream only)">Drone BLE</th>
                 <th>Raw Payload</th>
               </tr>
             </thead>
@@ -248,30 +345,254 @@ const MAX_CHART = 200;   // max chart data points
 const MAX_ROWS  = 100;   // max table rows
 
 // ── State ──────────────────────────────────────────────────────────
-const devs = {};          // { mac: { pkts:[], firstSeen, lastSeen } }
+const devs = {};          // RX stream: { mac: { pkts:[], firstSeen, lastSeen } }
+const gt   = {};          // GT stream: { mac: { pkts:[], firstSeen, lastSeen } }
+                          //   gt[] is the *broadcast-rate ground truth* — pkts here
+                          //   were heard by WROVER sitting next to the lost device,
+                          //   so this is the denominator for any loss math.
+                          //   GT data does NOT appear in the sidebar/devs[] view.
 let selMac    = null;
-let chartRssi = null;
+let chartLoRa = null;   // LoRa RSSI (RX stream link-layer)
+let chartBle  = null;   // BLE RSSI: Drone (cyan) + GT (orange)
 let chartSnr  = null;
-let port      = null;
-let reader    = null;
+
+// Two serial port slots: rx (LoRa Receiver) and gt (Ground Truth WROVER).
+// Each has its own port handle, reader, line buffer, and baud rate.
+const ports = {
+  rx: { port: null, reader: null, lineBuf: '', baud: 921600, label: 'RX',
+        elBtn: 'btnConnRx', elStatus: 'statusRx', labelLong: 'Receiver' },
+  gt: { port: null, reader: null, lineBuf: '', baud: 115200, label: 'GT',
+        elBtn: 'btnConnGt', elStatus: 'statusGt', labelLong: 'Ground Truth' },
+};
+
+// Heartbeat state: store last 60 HBs (~5min @ 5s) for delta math in task 4
+const hbState = { latest: null, history: [] };
+const HB_HISTORY_MAX = 60;
+
+// Recording gate. When false, live RX/GT data is parsed but NOT added to
+// devs[]/gt[]. HB still updates (so the bridge-alive indicator works while
+// you're still setting up). loadCSV bypasses this gate entirely.
+let recording = false;
+
+// Device aliases: user-assigned mapping mac → deviceName. Persisted in
+// localStorage so labels survive page reload. Multiple MACs can share a
+// device name — that's the "MAC rotated, same physical device" case.
+const aliases = {};
+let   selDevice = null;   // alternative to selMac: detail view shows a device
+
+// MAC-list view controls (search + sort). macSearch is transient (not saved);
+// macSort is persisted so users keep their preferred ranking across reloads.
+let macSearch = '';
+let macSort   = '';   // '' | 'lora-desc' | 'lora-asc' | 'drone-{a,d}sc' | 'gt-{a,d}sc'
+
+// Focus filter: Set<deviceName>. When non-empty, sidebar hides non-focused
+// devices (and their MACs), and header aggregate stats only count focused
+// devices' MACs. Unassigned MACs stay visible so MAC rotations can still
+// be assigned to a focused device. Persisted across reloads.
+const focused = new Set();
+function isFocusActive() { return focused.size > 0; }
+function isVisibleByFocus(mac) {
+  if (!isFocusActive()) return true;
+  const a = aliases[mac];
+  if (!a) return true;             // unassigned: always shown (rotation candidate)
+  return focused.has(a);
+}
+
+function loadAliases() {
+  try {
+    const raw = localStorage.getItem('findmy_aliases');
+    if (raw) Object.assign(aliases, JSON.parse(raw));
+  } catch (e) { /* corrupt — ignore */ }
+  try {
+    const f = localStorage.getItem('findmy_focused');
+    if (f) for (const n of JSON.parse(f)) focused.add(n);
+  } catch (e) {}
+  macSort = localStorage.getItem('findmy_macSort') || '';
+}
+
+function saveAliases() {
+  localStorage.setItem('findmy_aliases', JSON.stringify(aliases));
+}
+
+function saveFocused() {
+  localStorage.setItem('findmy_focused', JSON.stringify([...focused]));
+}
+
+// MAC-list sort key extraction. Returns the value to sort `mac` by under the
+// current `macSort` choice. NaN (missing data) is sunk to the end regardless
+// of asc/desc direction.
+function macSortValue(mac, key) {
+  if (!key) return 0;
+  const [stream] = key.split('-');
+  let pkts = [];
+  if (stream === 'lora')  pkts = devs[mac] ? devs[mac].pkts : [];
+  if (stream === 'drone') pkts = devs[mac] ? devs[mac].pkts : [];
+  if (stream === 'gt')    pkts = gt[mac]   ? gt[mac].pkts   : [];
+  if (!pkts.length) return NaN;
+  if (stream === 'lora')  return avg(pkts, p => p.rxRssi);
+  return avg(pkts, p => p.scanRssi);
+}
+
+// Re-order MAC list DOM children by current sort key. Cheap — DOM op is O(N).
+function applyMacSort() {
+  if (!macSort) return;        // no-op in default insertion order
+  const list = document.getElementById('mac-list');
+  const items = Array.from(list.children);
+  const dir = macSort.endsWith('desc') ? -1 : 1;
+  items.sort((a, b) => {
+    const macA = a.id.slice(3).match(/.{2}/g).join(':');
+    const macB = b.id.slice(3).match(/.{2}/g).join(':');
+    const va = macSortValue(macA, macSort);
+    const vb = macSortValue(macB, macSort);
+    // NaNs go to the bottom regardless of direction
+    if (isNaN(va) && isNaN(vb)) return 0;
+    if (isNaN(va)) return 1;
+    if (isNaN(vb)) return -1;
+    return dir === -1 ? vb - va : va - vb;
+  });
+  for (const it of items) list.appendChild(it);   // re-append in new order
+}
+
+// Debounced sort scheduler — packet bursts shouldn't cause O(packet) sorts.
+let _macSortTimer = null;
+function scheduleMacSort() {
+  if (!macSort || _macSortTimer) return;
+  _macSortTimer = setTimeout(() => { _macSortTimer = null; applyMacSort(); }, 500);
+}
+
+// Return { deviceName: [mac, mac, ...] } across all known MACs (devs[] ∪ gt[])
+// that have an alias. MACs with no alias are not included.
+function devicesIndex() {
+  const idx = {};
+  for (const m in aliases) {
+    const n = aliases[m];
+    if (!n) continue;
+    if (!idx[n]) idx[n] = [];
+    idx[n].push(m);
+  }
+  return idx;
+}
+
+// Aggregate visible (filter-aware) packet lists across multiple MACs.
+// Returns { rx: [...flattened], gt: [...flattened] }.
+function aggregateMacs(macs) {
+  const rx = [], gtArr = [];
+  for (const m of macs) {
+    if (devs[m]) rx.push(...visiblePkts(devs[m]));
+    if (gt[m])   gtArr.push(...visiblePkts(gt[m]));
+  }
+  return { rx, gt: gtArr };
+}
+
+loadAliases();
 
 // ── Parse ──────────────────────────────────────────────────────────
-// Input:  "[RX] rssi=-72 snr=5.5 | 1317586,cc:c4:cc:0a:a6:cd,-50,0x1EFF4C..."
-const RX_RE = /\[RX\] rssi=([-\d.]+) snr=([-\d.]+) \| (\d+),([0-9a-f:]+),([-\d]+),(0x[0-9A-F]+)/i;
+// Two stream shapes this dashboard ingests:
+//   (a) Receiver USB:   "[RX] rssi=-72 snr=5.5 | <payload>"
+//   (b) GT WROVER USB:  "<payload>"  (no wrapper)
+// where <payload> is either:
+//   data: "<seq?>,<ts_us>,<mac>,<rssi>,0x<hex>[,<extra>...]"
+//         seq is present only on Receiver stream (bridge prepends it).
+//         Trailing fields (adv_data_len, addr_type, ...) are tolerated.
+//   HB:   "HB,<next_seq>,<drops>,<txerr>,<throttled>,<uptime_s>"
+//         only seen on Receiver stream (bridge generates).
 
-function parseLine(line) {
-  const m = line.match(RX_RE);
-  if (!m) return null;
-  return {
-    rxRssi:      parseFloat(m[1]),
-    snr:         parseFloat(m[2]),
-    ts:          parseInt(m[3]),      // microseconds from scanner
-    mac:         m[4].toLowerCase(),
-    scanRssi:    parseInt(m[5]),
-    hex:         m[6],
-    t:           Date.now(),
-  };
+// Strip "[RX] rssi=X snr=Y | " if present.
+function unwrapRx(line) {
+  const m = line.match(/^\[RX\] rssi=([-\d.]+) snr=([-\d.]+) \| (.+)$/);
+  if (m) return { rxRssi: parseFloat(m[1]), snr: parseFloat(m[2]), payload: m[3] };
+  return { rxRssi: NaN, snr: NaN, payload: line };
 }
+
+// Parse the comma-separated payload after wrapping is stripped.
+function parsePayload(payload) {
+  // Heartbeat frame:
+  //   "HB,<seq>,<lostDrops>,<nearbyDrops>,<txerr>,<throttled>,<uptime_s>"
+  if (payload.startsWith('HB,')) {
+    const p = payload.split(',');
+    if (p.length < 7) return null;
+    return {
+      type:        'hb',
+      seq:         parseInt(p[1]),
+      lostDrops:   parseInt(p[2]),
+      nearbyDrops: parseInt(p[3]),
+      txerr:       parseInt(p[4]),
+      throttled:   parseInt(p[5]),
+      uptime:      parseInt(p[6]),
+    };
+  }
+  // Data frame. Disambiguate seq prefix vs no seq by checking whether
+  // field [1] looks like a MAC (17 chars w/ colons).
+  const p = payload.split(',');
+  if (p.length < 4) return null;
+  const macRe = /^[0-9a-f]{2}(?::[0-9a-f]{2}){5}$/i;
+  let i = 0;
+  let seq = NaN;
+  if (!macRe.test(p[1] || '')) {
+    seq = parseInt(p[0]);
+    i = 1;
+  }
+  if (p.length < i + 4) return null;
+  const ts       = parseInt(p[i]);
+  const mac      = (p[i + 1] || '').toLowerCase();
+  const scanRssi = parseInt(p[i + 2]);
+  const hex      = p[i + 3];
+  if (!macRe.test(mac))                  return null;
+  if (isNaN(ts) || isNaN(scanRssi))      return null;
+  if (!hex || !/^0x[0-9A-F]+$/i.test(hex)) return null;
+  return { type: 'data', seq, ts, mac, scanRssi, hex };
+}
+
+// Top-level: returns tagged record or null.
+function parseLine(line) {
+  if (!line) return null;
+  const u = unwrapRx(line);
+  const parsed = parsePayload(u.payload);
+  if (!parsed) return null;
+  return { ...parsed, rxRssi: u.rxRssi, snr: u.snr, t: Date.now() };
+}
+
+// Dispatch a parsed record to the appropriate handler. `rec.source` is set
+// by readLoop to 'rx' or 'gt' before calling here.
+//   HB:    always processed (bridge-alive indicator stays live before recording)
+//   data:  only ingested when `recording` is true
+function handleParsed(rec) {
+  if (!rec) return;
+  if (rec.type === 'hb') {
+    if (rec.source === 'rx') handleHB(rec);
+    return;
+  }
+  if (rec.type === 'data') {
+    if (!recording) return;                       // gated until user hits Start
+    if (rec.source === 'gt') addGtPkt(rec);
+    else                     addPkt(rec);
+  }
+}
+
+function handleHB(hb) {
+  hbState.latest = hb;
+  hbState.history.push(hb);
+  if (hbState.history.length > HB_HISTORY_MAX) hbState.history.shift();
+  renderBridgeStatus();
+}
+
+// Bridge status indicator in the header. Re-rendered both on HB receipt and
+// every 1s (so "Xs ago" stays fresh).
+//   drops=  is *lost beacon drops only* (the metric the user cares about).
+//   nb_drops= is shown separately (and dimmer) for completeness.
+function renderBridgeStatus() {
+  const el = document.getElementById('bridge');
+  if (!el) return;
+  const hb = hbState.latest;
+  if (!hb) { el.textContent = ''; return; }
+  const ageS = Math.max(0, Math.round((Date.now() - hb.t) / 1000));
+  const stale = ageS > 15;   // 3 missed heartbeats (HB period 5s)
+  el.style.color = stale ? 'var(--red)' : 'var(--green)';
+  el.textContent = `· bridge ${stale ? 'OFFLINE' : 'alive'} ${ageS}s ago` +
+                   `  seq=${hb.seq}  lostDrop=${hb.lostDrops}` +
+                   `  nbDrop=${hb.nearbyDrops}  thr=${hb.throttled}`;
+}
+setInterval(renderBridgeStatus, 1000);
 
 // ── Data ──────────────────────────────────────────────────────────
 function addPkt(p) {
@@ -285,7 +606,46 @@ function addPkt(p) {
   if (isNew) sidebarAdd(p.mac);
   sidebarUpdate(p.mac);
   document.getElementById('devCount').textContent = visibleDevCount();
+  renderOverallStats();
+  scheduleMacSort();
+  // Refresh Devices section if this MAC is aliased (aggregate stats moved)
+  if (aliases[p.mac]) rebuildDeviceList();
   if (p.mac === selMac) renderDetail();
+  if (selDevice && aliases[p.mac] === selDevice) renderDetail();
+}
+
+// Ground truth packet: accumulate in gt[]. If MAC is brand new (not in devs[]
+// either), surface it in the sidebar so the user can see "GT heard this MAC
+// but RX never did" — that's the worst-case delivery scenario worth flagging.
+function addGtPkt(p) {
+  const isNewGt   = !gt[p.mac];
+  const inDevs    = !!devs[p.mac];
+  if (isNewGt) gt[p.mac] = { pkts: [], firstSeen: p.t, lastSeen: 0 };
+  const d = gt[p.mac];
+  d.pkts.push(p);
+  d.lastSeen = p.t;
+  if (d.pkts.length > MAX_PKT) d.pkts.shift();
+
+  if (isNewGt && !inDevs) sidebarAdd(p.mac);
+  sidebarUpdate(p.mac);
+  document.getElementById('devCount').textContent = visibleDevCount();
+  renderGtCount();
+  renderOverallStats();
+  scheduleMacSort();
+  if (aliases[p.mac]) rebuildDeviceList();
+  if (p.mac === selMac) renderDetail();
+  if (selDevice && aliases[p.mac] === selDevice) renderDetail();
+}
+
+// Show "GT: N pkts" in the GT status span while connected.
+function renderGtCount() {
+  const s = ports.gt;
+  if (!s.port) return;                  // disconnect message takes over
+  const el = document.getElementById(s.elStatus);
+  if (!el) return;
+  let total = 0;
+  for (const m in gt) total += gt[m].pkts.length;
+  el.textContent = `● GT ${total}p / ${Object.keys(gt).length}mac`;
 }
 
 function avg(pkts, fn) {
@@ -309,54 +669,286 @@ function visiblePkts(d) {
   return filterEnabled() ? d.pkts.filter(p => isLost(p.hex)) : d.pkts;
 }
 function visibleDevCount() {
+  const macs = new Set([...Object.keys(devs), ...Object.keys(gt)]);
   let n = 0;
-  for (const m in devs) if (visiblePkts(devs[m]).length > 0) n++;
+  for (const m of macs) {
+    if (!isVisibleByFocus(m)) continue;
+    const rxN = devs[m] ? visiblePkts(devs[m]).length : 0;
+    const gtN = gt[m]   ? visiblePkts(gt[m]).length   : 0;
+    if (rxN + gtN > 0) n++;
+  }
   return n;
+}
+
+// Aggregate delivery: sum across all MACs (filter-aware).
+// In focus mode: only count MACs whose device is focused (unassigned MACs
+// are excluded from aggregate even though they remain visible in sidebar).
+// Shown in header as "deliv X% (Nrx/Mgt)".
+function renderOverallStats() {
+  const el = document.getElementById('overallStats');
+  if (!el) return;
+  let rxTot = 0, gtTot = 0;
+  const inAgg = m => isFocusActive() ? (aliases[m] && focused.has(aliases[m])) : true;
+  for (const m in devs) if (inAgg(m)) rxTot += visiblePkts(devs[m]).length;
+  for (const m in gt)   if (inAgg(m)) gtTot += visiblePkts(gt[m]).length;
+  if (gtTot === 0) { el.textContent = ''; return; }
+  const deliv = (rxTot / gtTot * 100);
+  const cls = deliv >= 80 ? 'g' : deliv >= 50 ? 'o' : 'r';
+  const focusTag = isFocusActive() ? ' <span style="color:var(--accent)">🎯</span>' : '';
+  el.innerHTML = `·${focusTag} <span class="${cls}">deliv ${deliv.toFixed(0)}%</span> ` +
+                 `<span style="color:var(--dim)">(${rxTot}/${gtTot})</span>`;
 }
 
 // ── Sidebar ────────────────────────────────────────────────────────
 function sidebarAdd(mac) {
+  const id = 'mi_' + mac.replace(/:/g, '');
+  if (document.getElementById(id)) return;   // idempotent
   const el = document.createElement('div');
   el.className = 'mac-item';
-  el.id = 'mi_' + mac.replace(/:/g, '');
-  el.innerHTML = `<div class="mac-addr">${mac}</div>
-                  <div class="mac-meta" id="mm_${mac.replace(/:/g,'')}"></div>`;
+  el.id = id;
+  el.innerHTML =
+    `<div class="mac-addr">${mac}<span class="alias-badge" id="ab_${mac.replace(/:/g,'')}" style="display:none"></span></div>
+     <div class="mac-meta" id="mm_${mac.replace(/:/g,'')}"></div>
+     <span class="assign-btn" title="Assign this MAC to a device">📎</span>`;
   el.onclick = () => selectMac(mac);
+  el.querySelector('.assign-btn').onclick = (e) => {
+    e.stopPropagation();          // don't trigger row select
+    assignMacToDevice(mac);
+  };
   document.getElementById('mac-list').appendChild(el);
 }
 
+// Prompt-based assignment: empty input clears the alias. After change we
+// re-render the Devices section so aggregations update immediately.
+function assignMacToDevice(mac) {
+  const current = aliases[mac] || '';
+  const next = prompt(
+    `Move ${mac} to device:\n(empty to unassign)`,
+    current
+  );
+  if (next === null) return;       // user cancelled
+  const trimmed = next.trim();
+  if (trimmed === '') delete aliases[mac];
+  else                aliases[mac] = trimmed;
+  saveAliases();
+  // Re-render: this MAC's row (badge), the Devices list (membership/stats),
+  // and the detail panel if it was showing the affected entity.
+  sidebarUpdate(mac);
+  rebuildDeviceList();
+  if (selDevice && selDevice === aliases[mac]) renderDetail();
+  if (selDevice && selDevice === current && current !== aliases[mac]) renderDetail();
+}
+
 function sidebarUpdate(mac) {
-  const d    = devs[mac];
+  const d_rx = devs[mac];
+  const d_gt = gt[mac];
   const item = document.getElementById('mi_' + mac.replace(/:/g, ''));
   const meta = document.getElementById('mm_' + mac.replace(/:/g, ''));
   if (!item || !meta) return;
 
-  const pkts = visiblePkts(d);
+  // Alias badge (only shown when this MAC has a device assignment)
+  const badge = document.getElementById('ab_' + mac.replace(/:/g, ''));
+  const alias = aliases[mac];
+  if (badge) {
+    if (alias) { badge.textContent = alias; badge.style.display = ''; }
+    else       { badge.style.display = 'none'; }
+  }
 
-  // hide rows with 0 visible packets when filter is on
-  if (filterEnabled() && pkts.length === 0) {
+  const pktsRx = d_rx ? visiblePkts(d_rx) : [];
+  const pktsGt = d_gt ? visiblePkts(d_gt) : [];
+
+  // Focus filter: hide rows whose alias is not in the focus set (unassigned
+  // MACs stay visible so MAC rotations can be assigned to focused devices)
+  if (!isVisibleByFocus(mac)) {
+    item.style.display = 'none';
+    return;
+  }
+  // Hide rows with 0 visible packets in BOTH streams when filter is on
+  if (filterEnabled() && pktsRx.length === 0 && pktsGt.length === 0) {
+    item.style.display = 'none';
+    return;
+  }
+  // MAC-name search: substring match (case-insensitive)
+  if (macSearch && !mac.toLowerCase().includes(macSearch.toLowerCase())) {
     item.style.display = 'none';
     return;
   }
   item.style.display = '';
 
-  const rx = avg(pkts, p => p.rxRssi);
-  const sc = avg(pkts, p => p.scanRssi);
+  // Delivery rate: rx / gt as a quick "is this MAC making it through" gauge.
+  let delivHtml = '<span style="color:var(--dim)">—</span>';
+  let lostHtml  = '';
+  if (pktsGt.length > 0) {
+    const deliv = (pktsRx.length / pktsGt.length * 100);
+    const delivCls = deliv >= 80 ? 'g' : deliv >= 50 ? 'o' : 'r';
+    delivHtml = `<span class="${delivCls}">${deliv.toFixed(0)}%</span>`;
+    // Lost = GT − RX. Can be negative if RX > GT (drone heard better than GT)
+    // — uncommon but a useful red flag for GT placement.
+    const lost = pktsGt.length - pktsRx.length;
+    const lostCls = lost <= 0 ? 'g' : lost < 5 ? 'o' : 'r';
+    lostHtml = `<span style="color:var(--dim)"> · lost </span><span class="${lostCls}">${lost}</span>`;
+  } else if (pktsRx.length > 0) {
+    // RX-only (no GT connected) — can't compute delivery
+    delivHtml = '<span style="color:var(--dim)">no GT</span>';
+  }
+
+  // Red border-left flag for "GT sees but RX never gets" — worst case
+  if (pktsGt.length > 0 && pktsRx.length === 0) {
+    item.style.borderLeftColor = 'var(--red)';
+  } else if (item.classList.contains('sel')) {
+    item.style.borderLeftColor = '';  // selected row keeps its accent color
+  } else {
+    item.style.borderLeftColor = 'transparent';
+  }
+
+  // Per-stream averages — Drone BLE comes from RX stream's scanRssi,
+  // GT BLE from GT stream's scanRssi. They're not the same number.
+  const loRa  = avg(pktsRx, p => p.rxRssi);
+  const drone = avg(pktsRx, p => p.scanRssi);
+  const gtBle = avg(pktsGt, p => p.scanRssi);
+  const fmt = v => isNaN(v) ? '—' : v.toFixed(0);
   meta.innerHTML =
-    `${pkts.length} pkts<br>` +
-    `<span style="color:var(--dim)">LoRa </span><span class="${rssiCls(rx)}">${isNaN(rx)?'—':rx.toFixed(0)}</span>` +
-    `<span style="color:var(--dim)"> dBm &nbsp; BLE </span><span class="${rssiCls(sc)}">${isNaN(sc)?'—':sc.toFixed(0)}</span>` +
+    `<span style="color:var(--dim)">RX </span>${pktsRx.length}` +
+    `<span style="color:var(--dim)"> / GT </span>${pktsGt.length}` +
+    `<span style="color:var(--dim)"> · </span>${delivHtml}${lostHtml}<br>` +
+    `<span style="color:var(--dim)">LoRa </span><span class="${rssiCls(loRa)}">${fmt(loRa)}</span>` +
+    `<span style="color:var(--dim)"> · Drone </span><span class="${rssiCls(drone)}">${fmt(drone)}</span>` +
+    `<span style="color:var(--dim)"> · GT </span><span class="${rssiCls(gtBle)}">${fmt(gtBle)}</span>` +
     `<span style="color:var(--dim)"> dBm</span>`;
 }
 
 function rssiCls(v) { return v > -70 ? 'g' : v > -90 ? 'o' : 'r'; }
 
-// ── Select device ─────────────────────────────────────────────────
+// Render the Devices section (aggregated stats per device-alias).
+// Cheap: re-built from scratch each time something changes that could affect
+// device membership or counts. Called from rebuildDeviceList() entry points.
+// Each row has a ⭐ button to toggle focus. When focus is active, non-focused
+// devices are hidden from this section entirely.
+function rebuildDeviceList() {
+  const idx     = devicesIndex();
+  const allNames = Object.keys(idx).sort();
+  const list    = document.getElementById('dev-list');
+  list.innerHTML = '';
+  document.getElementById('aliasCount').textContent =
+    isFocusActive() ? `🎯 ${focused.size}/${allNames.length}` : allNames.length;
+
+  // In focus mode, hide non-focused devices from the section
+  const names = isFocusActive()
+    ? allNames.filter(n => focused.has(n))
+    : allNames;
+
+  for (const name of names) {
+    const macs    = idx[name];
+    const { rx, gt: gtArr } = aggregateMacs(macs);
+    const rxN = rx.length, gtN = gtArr.length;
+
+    let delivHtml = '<span style="color:var(--dim)">—</span>';
+    let lostHtml  = '';
+    if (gtN > 0) {
+      const d  = rxN / gtN * 100;
+      const dc = d >= 80 ? 'g' : d >= 50 ? 'o' : 'r';
+      delivHtml = `<span class="${dc}">${d.toFixed(0)}%</span>`;
+      const lost = gtN - rxN;
+      const lc = lost <= 0 ? 'g' : lost < 5 ? 'o' : 'r';
+      lostHtml = `<span style="color:var(--dim)"> · lost </span><span class="${lc}">${lost}</span>`;
+    } else if (rxN > 0) {
+      delivHtml = '<span style="color:var(--dim)">no GT</span>';
+    }
+
+    const safeId = 'dev_' + name.replace(/[^a-z0-9]/gi, '_');
+    const isStar = focused.has(name);
+    const row = document.createElement('div');
+    row.className = 'dev-item';
+    row.id = safeId;
+    if (selDevice === name) row.classList.add('sel');
+    row.innerHTML =
+      `<div class="mac-addr">${name} <span style="color:var(--dim);font-weight:normal">(${macs.length} MAC${macs.length>1?'s':''})</span></div>
+       <div class="mac-meta">` +
+      `<span style="color:var(--dim)">RX </span>${rxN}` +
+      `<span style="color:var(--dim)"> / GT </span>${gtN}` +
+      `<span style="color:var(--dim)"> · </span>${delivHtml}${lostHtml}` +
+      `</div>` +
+      `<span class="dev-actions">` +
+        `<span class="dev-del"  title="Delete device (unassigns its MACs; their data is kept)">✕</span>` +
+        `<span class="dev-star" title="${isStar ? 'Un-focus' : 'Focus on this device (hide other devices)'}">${isStar ? '⭐' : '☆'}</span>` +
+      `</span>`;
+    row.onclick = () => selectDevice(name);
+    row.querySelector('.dev-star').onclick = (e) => {
+      e.stopPropagation();
+      toggleFocus(name);
+    };
+    row.querySelector('.dev-del').onclick = (e) => {
+      e.stopPropagation();
+      deleteDevice(name);
+    };
+    list.appendChild(row);
+  }
+}
+
+// Toggle a device's focus state. Refreshes the entire sidebar + aggregates
+// because focus changes what's visible everywhere.
+function toggleFocus(name) {
+  if (focused.has(name)) focused.delete(name);
+  else                   focused.add(name);
+  saveFocused();
+  rebuildDeviceList();
+  // Re-apply visibility to every MAC row in the MACs section
+  const allMacs = new Set([...Object.keys(devs), ...Object.keys(gt)]);
+  for (const m of allMacs) sidebarUpdate(m);
+  document.getElementById('devCount').textContent = visibleDevCount();
+  renderOverallStats();
+}
+
+// Delete a device: unassign all its member MACs and drop it from the focus
+// set. Member MACs' raw packet data in devs[]/gt[] is preserved — only the
+// alias linking them to this device name is removed.
+function deleteDevice(name) {
+  if (!confirm(
+    `Delete device "${name}"?\n` +
+    `Its member MACs will be unassigned (their raw data is kept).`
+  )) return;
+  for (const m of Object.keys(aliases)) {
+    if (aliases[m] === name) delete aliases[m];
+  }
+  focused.delete(name);
+  if (selDevice === name) {
+    selDevice = null;
+    document.getElementById('empty').style.display  = 'flex';
+    document.getElementById('detail').style.display = 'none';
+  }
+  saveAliases();
+  saveFocused();
+  rebuildDeviceList();
+  // Refresh MAC rows so the alias badges and focus-hide state both update
+  const allMacs = new Set([...Object.keys(devs), ...Object.keys(gt)]);
+  for (const m of allMacs) sidebarUpdate(m);
+  document.getElementById('devCount').textContent = visibleDevCount();
+  renderOverallStats();
+}
+
+// Click handler for a device row: detail view enters "device" mode and the
+// charts plot one series per member-MAC so MAC-rotation is visually obvious.
+function selectDevice(name) {
+  document.querySelectorAll('.mac-item.sel, .dev-item.sel').forEach(e => e.classList.remove('sel'));
+  const el = document.getElementById('dev_' + name.replace(/[^a-z0-9]/gi, '_'));
+  if (el) el.classList.add('sel');
+  selDevice = name;
+  selMac    = null;
+
+  document.getElementById('empty').style.display  = 'none';
+  document.getElementById('detail').style.display = 'flex';
+
+  initCharts();
+  renderDetail();
+}
+
+// ── Select single MAC ─────────────────────────────────────────────
 function selectMac(mac) {
-  document.querySelectorAll('.mac-item').forEach(e => e.classList.remove('sel'));
+  document.querySelectorAll('.mac-item.sel, .dev-item.sel').forEach(e => e.classList.remove('sel'));
   const el = document.getElementById('mi_' + mac.replace(/:/g, ''));
   if (el) el.classList.add('sel');
-  selMac = mac;
+  selMac    = mac;
+  selDevice = null;
 
   document.getElementById('empty').style.display  = 'none';
   document.getElementById('detail').style.display = 'flex';
@@ -366,74 +958,217 @@ function selectMac(mac) {
 }
 
 // ── Charts ─────────────────────────────────────────────────────────
+// Common Y-axis ticks (used everywhere)
+const Y_TICKS = { color:'#7788aa', font:{size:9} };
+const GRID    = { color:'#2a2d3e' };
+
+// Time-aware X axis for RX-and-GT mixed charts: x = Date.now() (epoch ms).
+// Linear scale + tick callback formats to HH:MM:SS.
+function timeAxis() {
+  return {
+    type: 'linear',
+    ticks: {
+      color:'#7788aa', font:{size:9}, maxTicksLimit:7,
+      callback: v => {
+        const d = new Date(v);
+        const hh = String(d.getHours()).padStart(2, '0');
+        const mm = String(d.getMinutes()).padStart(2, '0');
+        const ss = String(d.getSeconds()).padStart(2, '0');
+        return `${hh}:${mm}:${ss}`;
+      },
+    },
+    grid: GRID,
+  };
+}
+
+// Used for the bucketed delivery chart (still category-scaled labels).
 const CHART_OPTS = {
   responsive: true, maintainAspectRatio: false, animation: false,
   plugins: { legend: { display: false } },
   scales: {
-    x: { ticks: { color:'#7788aa', font:{size:9}, maxTicksLimit:7 }, grid:{color:'#2a2d3e'} },
-    y: { ticks: { color:'#7788aa', font:{size:9} },                  grid:{color:'#2a2d3e'} },
+    x: { ticks: { color:'#7788aa', font:{size:9}, maxTicksLimit:7 }, grid: GRID },
+    y: { ticks: Y_TICKS,                                              grid: GRID },
   },
 };
 
-function initCharts() {
-  if (chartRssi) { chartRssi.destroy(); chartRssi = null; }
-  if (chartSnr)  { chartSnr.destroy();  chartSnr  = null; }
+let chartDeliv = null;
+const DELIV_BUCKET_MS = 10000;   // 10s buckets for delivery rate
 
-  chartRssi = new Chart(document.getElementById('cRssi'), {
+function initCharts() {
+  if (chartLoRa)  { chartLoRa.destroy();  chartLoRa  = null; }
+  if (chartBle)   { chartBle.destroy();   chartBle   = null; }
+  if (chartSnr)   { chartSnr.destroy();   chartSnr   = null; }
+  if (chartDeliv) { chartDeliv.destroy(); chartDeliv = null; }
+
+  // All time-series charts share wall-clock x-axis so RX-stream and GT-stream
+  // (which have independent boot clocks for ts_us) can be aligned.
+  const timeSeriesOpts = () => ({
+    responsive: true, maintainAspectRatio: false, animation: false,
+    plugins: { legend: { display: false } },
+    scales: { x: timeAxis(), y: { ticks: Y_TICKS, grid: GRID } },
+  });
+
+  // LoRa RSSI: receiver-side signal strength only (no BLE).
+  chartLoRa = new Chart(document.getElementById('cLoRa'), {
     type: 'line',
-    data: { labels: [], datasets: [
-      { label:'LoRa RSSI',    data:[], borderColor:'#6c63ff', borderWidth:1.5, pointRadius:2, tension:.3, fill:false },
-      { label:'BLE RSSI',     data:[], borderColor:'#00d4ff', borderWidth:1.5, pointRadius:2, tension:.3, fill:false, borderDash:[4,3] },
+    data: { datasets: [
+      { label:'LoRa RX', data:[], borderColor:'#6c63ff', borderWidth:1.5, pointRadius:2, tension:.3, fill:false },
     ]},
-    options: structuredClone(CHART_OPTS),
+    options: timeSeriesOpts(),
+  });
+
+  // BLE RSSI: Drone WROVER (on the aerial platform) + GT WROVER (next to lost
+  // device, baseline). GT - Drone ≈ BLE path loss between target and drone.
+  chartBle = new Chart(document.getElementById('cBle'), {
+    type: 'line',
+    data: { datasets: [
+      { label:'Drone BLE', data:[], borderColor:'#00d4ff', borderWidth:1.5, pointRadius:2, tension:.3, fill:false, borderDash:[4,3] },
+      { label:'GT BLE',    data:[], borderColor:'#ffa502', borderWidth:1.5, pointRadius:2, tension:.3, fill:false, borderDash:[4,3] },
+    ]},
+    options: timeSeriesOpts(),
   });
 
   chartSnr = new Chart(document.getElementById('cSnr'), {
     type: 'line',
-    data: { labels: [], datasets: [
+    data: { datasets: [
       { label:'LoRa SNR', data:[], borderColor:'#00ff9f', borderWidth:1.5, pointRadius:2, tension:.3, fill:false },
     ]},
-    options: structuredClone(CHART_OPTS),
+    options: timeSeriesOpts(),
+  });
+
+  const delivOpts = structuredClone(CHART_OPTS);
+  delivOpts.scales.y.min = 0;
+  delivOpts.scales.y.max = 100;
+  chartDeliv = new Chart(document.getElementById('cDeliv'), {
+    type: 'line',
+    data: { labels: [], datasets: [
+      { label:'Delivery %', data:[], borderColor:'#00ff9f', backgroundColor:'rgba(0,255,159,.15)',
+        borderWidth:1.5, pointRadius:2, tension:.3, fill:true },
+    ]},
+    options: delivOpts,
   });
 }
 
+// Bucket packets by 10s wall-clock windows and return Map<bucketKey, count>.
+function bucketByWallTime(pkts) {
+  const m = new Map();
+  for (const p of pkts) {
+    const k = Math.floor(p.t / DELIV_BUCKET_MS) * DELIV_BUCKET_MS;
+    m.set(k, (m.get(k) || 0) + 1);
+  }
+  return m;
+}
+
 // ── Render detail ─────────────────────────────────────────────────
+// Handles two selection modes:
+//   selMac    — single MAC view: data from devs[selMac] and gt[selMac]
+//   selDevice — device view: union of all member MACs' packets,
+//               sorted by wall-clock so chart points stay time-ordered.
+//               Visualises MAC-rotation as a continuous signal trajectory.
 function renderDetail() {
-  const d = devs[selMac];
-  if (!d) return;
-  const pkts = visiblePkts(d);
+  // Resolve the set of MACs we're aggregating over.
+  let macs = [], headerLabel = '';
+  if (selDevice) {
+    macs = devicesIndex()[selDevice] || [];
+    headerLabel = `${selDevice} · ${macs.length} MAC${macs.length > 1 ? 's' : ''}`;
+  } else if (selMac) {
+    macs = [selMac];
+    headerLabel = selMac;
+  } else {
+    return;
+  }
+  if (macs.length === 0) return;
+
+  // Collect & time-sort packets from all member MACs
+  const pkts = [], pktsGt = [];
+  for (const m of macs) {
+    if (devs[m]) pkts.push(...visiblePkts(devs[m]));
+    if (gt[m])   pktsGt.push(...visiblePkts(gt[m]));
+  }
+  pkts.sort((a, b) => a.t - b.t);
+  pktsGt.sort((a, b) => a.t - b.t);
 
   // stats
-  const totalLabel = filterEnabled() ? `${pkts.length} / ${d.pkts.length}` : `${pkts.length}`;
-  document.getElementById('sPkts').textContent  = totalLabel;
-  document.getElementById('sMac').textContent   = selMac;
-  const aRx = avg(pkts, p => p.rxRssi);
-  const aSnr = avg(pkts, p => p.snr);
-  const aSc  = avg(pkts, p => p.scanRssi);
-  document.getElementById('sRxRssi').textContent = isNaN(aRx)  ? '—' : aRx.toFixed(1)  + ' dBm';
-  document.getElementById('sSnr').textContent    = isNaN(aSnr) ? '—' : aSnr.toFixed(1) + ' dB';
-  document.getElementById('sSRssi').textContent  = isNaN(aSc)  ? '—' : aSc.toFixed(1)  + ' dBm';
+  document.getElementById('sPkts').textContent  = `${pkts.length} / ${pktsGt.length}`;
+  document.getElementById('sMac').textContent   = headerLabel;
 
-  // charts
-  const slice  = pkts.slice(-MAX_CHART);
-  const labels = slice.map(p => (p.ts / 1e6).toFixed(1) + 's');
-  chartRssi.data.labels            = labels;
-  chartRssi.data.datasets[0].data = slice.map(p => p.rxRssi);
-  chartRssi.data.datasets[1].data = slice.map(p => p.scanRssi);
-  chartRssi.update('none');
-  chartSnr.data.labels            = labels;
-  chartSnr.data.datasets[0].data  = slice.map(p => p.snr);
+  // delivery + lost cards (paired math)
+  const sDeliv = document.getElementById('sDeliv');
+  const sLost  = document.getElementById('sLost');
+  if (pktsGt.length > 0) {
+    const deliv = (pkts.length / pktsGt.length * 100);
+    const dCls = deliv >= 80 ? 'g' : deliv >= 50 ? 'o' : 'r';
+    sDeliv.innerHTML = `<span class="${dCls}">${deliv.toFixed(0)}%</span>`;
+    const lost = pktsGt.length - pkts.length;
+    const lCls = lost <= 0 ? 'g' : lost < 5 ? 'o' : 'r';
+    sLost.innerHTML = `<span class="${lCls}">${lost}</span>`;
+  } else if (pkts.length > 0) {
+    sDeliv.textContent = 'no GT';
+    sLost.textContent  = '—';
+  } else {
+    sDeliv.textContent = '—';
+    sLost.textContent  = '—';
+  }
+
+  const aRx    = avg(pkts,   p => p.rxRssi);     // LoRa link RSSI (RX stream)
+  const aSnr   = avg(pkts,   p => p.snr);        // LoRa link SNR  (RX stream)
+  const aDrone = avg(pkts,   p => p.scanRssi);   // Drone BLE (RX stream's scanRssi)
+  const aGt    = avg(pktsGt, p => p.scanRssi);   // GT BLE     (GT stream's scanRssi)
+  document.getElementById('sRxRssi').textContent   = isNaN(aRx)    ? '—' : aRx.toFixed(1)    + ' dBm';
+  document.getElementById('sSnr').textContent      = isNaN(aSnr)   ? '—' : aSnr.toFixed(1)   + ' dB';
+  document.getElementById('sDroneBle').textContent = isNaN(aDrone) ? '—' : aDrone.toFixed(1) + ' dBm';
+  document.getElementById('sGtBle').textContent    = isNaN(aGt)    ? '—' : aGt.toFixed(1)    + ' dBm';
+
+  // Time-series chart data (all on shared wall-clock x-axis):
+  //   LoRa RSSI:  RX stream's link-layer RSSI
+  //   BLE RSSI:   Drone WROVER's scanRssi  +  GT WROVER's scanRssi
+  //               (GT - Drone ≈ BLE path loss between target and drone)
+  //   SNR:        LoRa SNR (RX stream only)
+  const sliceRx = pkts.slice(-MAX_CHART);
+  const sliceGt = pktsGt.slice(-MAX_CHART);
+
+  chartLoRa.data.datasets[0].data = sliceRx.map(p => ({ x: p.t, y: p.rxRssi }));
+  chartLoRa.update('none');
+
+  chartBle.data.datasets[0].data  = sliceRx.map(p => ({ x: p.t, y: p.scanRssi }));
+  chartBle.data.datasets[1].data  = sliceGt.map(p => ({ x: p.t, y: p.scanRssi }));
+  chartBle.update('none');
+
+  chartSnr.data.datasets[0].data  = sliceRx.map(p => ({ x: p.t, y: p.snr }));
   chartSnr.update('none');
 
-  // table (newest first)
+  // Delivery rate chart: bucket both streams by 10s wall-clock and divide.
+  // Buckets where GT==0 are skipped (no data to compare). Buckets where GT>0
+  // and RX==0 show 0% — these are the loss windows worth seeing.
+  const rxBuckets = bucketByWallTime(pkts);
+  const gtBuckets = bucketByWallTime(pktsGt);
+  const keys = [...new Set([...rxBuckets.keys(), ...gtBuckets.keys()])].sort();
+  const delivData = [];
+  const delivLabels = [];
+  for (const k of keys) {
+    const g = gtBuckets.get(k) || 0;
+    if (g === 0) continue;
+    const r = rxBuckets.get(k) || 0;
+    delivLabels.push(new Date(k).toLocaleTimeString());
+    delivData.push(Math.min(100, r / g * 100));
+  }
+  chartDeliv.data.labels         = delivLabels;
+  chartDeliv.data.datasets[0].data = delivData;
+  chartDeliv.update('none');
+
+  // Table (newest first) — RX packets only; GT doesn't have LoRa cols
+  let totalRx = 0;
+  for (const m of macs) if (devs[m]) totalRx += devs[m].pkts.length;
   document.getElementById('tblCount').textContent =
-    filterEnabled() ? `${pkts.length} lost / ${d.pkts.length} total` : `${pkts.length} total`;
+    filterEnabled()
+      ? `${pkts.length} lost / ${totalRx} total RX`
+      : `${pkts.length} total RX`;
   const rows = pkts.slice(-MAX_ROWS).reverse();
   document.getElementById('tbody').innerHTML = rows.map(p => `
     <tr>
       <td>${(p.ts/1e6).toFixed(3)}</td>
       <td class="${rssiCls(p.rxRssi)}">${p.rxRssi}</td>
-      <td>${p.snr.toFixed(1)}</td>
+      <td>${isNaN(p.snr) ? '—' : p.snr.toFixed(1)}</td>
       <td class="${rssiCls(p.scanRssi)}">${p.scanRssi}</td>
       <td class="hex" title="Click to copy" onclick="copy('${p.hex}')">${p.hex}</td>
     </tr>`).join('');
@@ -443,59 +1178,72 @@ function copy(text) {
   navigator.clipboard.writeText(text).catch(() => {});
 }
 
-// ── Serial ─────────────────────────────────────────────────────────
-let lineBuf = '';
+// ── Serial: two slots (rx / gt), each independent ──────────────────
+// `slot` is 'rx' or 'gt'. Connect button toggles connect/disconnect for that
+// slot. The two slots run independently — connecting GT does not require
+// RX to be connected, and vice versa.
 
-async function connect() {
-  if (port) { await doDisconnect(); return; }
+async function connectSlot(slot) {
+  const s = ports[slot];
+  if (s.port) { await disconnectSlot(slot); return; }
   try {
-    port = await navigator.serial.requestPort();
-    await port.open({ baudRate: 921600 });
-    setStatus('ok', '● Connected');
-    document.getElementById('btnConn').textContent = 'Disconnect';
-    readLoop();
+    s.port = await navigator.serial.requestPort();
+    await s.port.open({ baudRate: s.baud });
+    setSlotStatus(slot, 'ok', `● ${s.label} conn`);
+    document.getElementById(s.elBtn).textContent = `Disc ${s.label}`;
+    readSlotLoop(slot);
   } catch (e) {
-    setStatus('err', '● ' + e.message);
-    port = null;
+    setSlotStatus(slot, 'err', `● ${s.label} ${e.message}`);
+    s.port = null;
   }
 }
 
-async function doDisconnect() {
-  try { if (reader) { await reader.cancel(); reader.releaseLock(); reader = null; } } catch {}
-  try { if (port)   { await port.close();   port = null; } } catch {}
-  setStatus('', '● Disconnected');
-  document.getElementById('btnConn').textContent = 'Connect Serial';
+async function disconnectSlot(slot) {
+  const s = ports[slot];
+  try { if (s.reader) { await s.reader.cancel(); s.reader.releaseLock(); s.reader = null; } } catch {}
+  try { if (s.port)   { await s.port.close();   s.port = null; } } catch {}
+  s.lineBuf = '';
+  setSlotStatus(slot, '', `● ${s.label} disc`);
+  document.getElementById(s.elBtn).textContent = `Connect ${s.label}`;
 }
 
-async function readLoop() {
+async function readSlotLoop(slot) {
+  const s = ports[slot];
   const dec = new TextDecoder();
-  reader = port.readable.getReader();
+  s.reader = s.port.readable.getReader();
   try {
     while (true) {
-      const { value, done } = await reader.read();
+      const { value, done } = await s.reader.read();
       if (done) break;
-      lineBuf += dec.decode(value, { stream: true });
-      const lines = lineBuf.split('\n');
-      lineBuf = lines.pop();          // keep incomplete tail
+      s.lineBuf += dec.decode(value, { stream: true });
+      const lines = s.lineBuf.split('\n');
+      s.lineBuf = lines.pop();        // keep incomplete tail
       for (const ln of lines) {
-        const p = parseLine(ln.trim());
-        if (p) addPkt(p);
+        const rec = parseLine(ln.trim());
+        if (rec) {
+          rec.source = slot;          // tag for handleParsed dispatch
+          handleParsed(rec);
+        }
       }
     }
   } catch (e) {
-    if (port) setStatus('err', '● Read error: ' + e.message);
+    if (s.port) setSlotStatus(slot, 'err', `● ${s.label} err: ${e.message}`);
   }
-  await doDisconnect();
+  await disconnectSlot(slot);
 }
 
-function setStatus(cls, text) {
-  const el = document.getElementById('status');
+function setSlotStatus(slot, cls, text) {
+  const el = document.getElementById(ports[slot].elStatus);
   el.className = cls;
   el.textContent = text;
 }
 
 // ── CSV Export / Load ──────────────────────────────────────────────
-const CSV_HEADER = 'wall_time,ts_us,mac,lora_rssi,lora_snr,ble_rssi,raw_hex';
+// seq is the LoRa-side sequence number (from the Bridge); empty/NaN means
+// "loaded from a pre-seq CSV" or "packet came in via path that didn't carry
+// a seq" (e.g., legacy data). Putting seq at the END preserves backward-
+// compat: old 7-column CSVs still load cleanly, seq just stays NaN.
+const CSV_HEADER = 'wall_time,ts_us,mac,lora_rssi,lora_snr,ble_rssi,raw_hex,seq';
 
 function exportCSV() {
   const all = [];
@@ -505,7 +1253,8 @@ function exportCSV() {
 
   const lines = [CSV_HEADER];
   for (const p of all) {
-    lines.push(`${p.t},${p.ts},${p.mac},${p.rxRssi},${p.snr},${p.scanRssi},${p.hex}`);
+    const seq = (p.seq === undefined || isNaN(p.seq)) ? '' : p.seq;
+    lines.push(`${p.t},${p.ts},${p.mac},${p.rxRssi},${p.snr},${p.scanRssi},${p.hex},${seq}`);
   }
   const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
   const url  = URL.createObjectURL(blob);
@@ -528,8 +1277,9 @@ function loadCSV(file) {
     let added = 0;
     for (let i = start; i < lines.length; i++) {
       const c = lines[i].split(',');
-      if (c.length < 7) continue;
+      if (c.length < 7) continue;             // minimum 7 cols (pre-seq CSVs)
       addPkt({
+        type:     'data',
         t:        parseInt(c[0]),
         ts:       parseInt(c[1]),
         mac:      c[2].toLowerCase(),
@@ -537,23 +1287,77 @@ function loadCSV(file) {
         snr:      parseFloat(c[4]),
         scanRssi: parseInt(c[5]),
         hex:      c[6].trim(),
+        // seq column appears in new CSVs only; older 7-column files leave it NaN
+        seq:      c.length >= 8 && c[7] !== '' ? parseInt(c[7]) : NaN,
       });
       added++;
     }
-    setStatus('ok', `● Loaded ${added} packets from ${file.name}`);
+    setSlotStatus('rx', 'ok', `● Loaded ${added} packets`);
   };
   r.readAsText(file);
 }
 
 // ── Controls ───────────────────────────────────────────────────────
-document.getElementById('btnConn').onclick  = connect;
+document.getElementById('btnConnRx').onclick = () => connectSlot('rx');
+document.getElementById('btnConnGt').onclick = () => connectSlot('gt');
+
+// Wipe all session data so a fresh recording starts from zero on both streams.
+// (Reused by both the explicit Clear button and Start, which always resets so
+// RX and GT start counting from the same instant — prevents deliv > 100%.)
+function clearAllData() {
+  Object.keys(devs).forEach(k => delete devs[k]);
+  Object.keys(gt).forEach(k => delete gt[k]);
+  document.getElementById('mac-list').innerHTML = '';
+  document.getElementById('dev-list').innerHTML = '';
+  document.getElementById('devCount').textContent = '0';
+  document.getElementById('aliasCount').textContent = '0';
+  selMac    = null;
+  selDevice = null;
+  document.getElementById('empty').style.display  = 'flex';
+  document.getElementById('detail').style.display = 'none';
+  if (chartLoRa)  { chartLoRa.destroy();  chartLoRa  = null; }
+  if (chartBle)   { chartBle.destroy();   chartBle   = null; }
+  if (chartSnr)   { chartSnr.destroy();   chartSnr   = null; }
+  if (chartDeliv) { chartDeliv.destroy(); chartDeliv = null; }
+  // Keep hbState.latest so the bridge-alive indicator stays visible, but reset
+  // history (currently unused for stats, kept clean for future delta math).
+  hbState.history = hbState.latest ? [hbState.latest] : [];
+  renderOverallStats();
+  rebuildDeviceList();          // keeps device names visible with 0/0 stats
+  if (ports.gt.port) renderGtCount();
+}
+
+// Recording toggle: gate live data ingestion into devs[]/gt[].
+//   Start (off → on): wipe all data first so both streams sync at t=0
+//   Stop  (on → off): pause; preserve data for inspection / export
+function setRecording(on) {
+  if (on) clearAllData();
+  recording = on;
+  const btn = document.getElementById('btnRec');
+  if (on) {
+    btn.textContent = '■ Recording';
+    btn.classList.remove('primary');
+    btn.style.background  = 'var(--red)';
+    btn.style.borderColor = 'var(--red)';
+    btn.style.color       = '#fff';
+  } else {
+    btn.textContent = '▶ Start';
+    btn.classList.add('primary');
+    btn.style.background  = '';
+    btn.style.borderColor = '';
+    btn.style.color       = '';
+  }
+}
+document.getElementById('btnRec').onclick = () => setRecording(!recording);
 
 document.getElementById('filtLost').onchange = () => {
-  // Re-evaluate every sidebar row's visibility / stats
-  for (const mac in devs) sidebarUpdate(mac);
+  // Re-evaluate every sidebar row (RX + GT both contribute MACs)
+  const allMacs = new Set([...Object.keys(devs), ...Object.keys(gt)]);
+  for (const mac of allMacs) sidebarUpdate(mac);
   document.getElementById('devCount').textContent = visibleDevCount();
-  // If selected MAC is now hidden by filter, keep panel but stats will re-render empty
-  if (selMac) renderDetail();
+  rebuildDeviceList();           // device aggregates use visiblePkts() too
+  renderOverallStats();
+  if (selMac || selDevice) renderDetail();
 };
 
 document.getElementById('btnExport').onclick = exportCSV;
@@ -567,22 +1371,35 @@ document.getElementById('fileInput').onchange = e => {
   e.target.value = '';   // allow re-loading same file
 };
 
-document.getElementById('btnClear').onclick = () => {
-  Object.keys(devs).forEach(k => delete devs[k]);
-  document.getElementById('mac-list').innerHTML = '';
-  document.getElementById('devCount').textContent = '0';
-  selMac = null;
-  document.getElementById('empty').style.display  = 'flex';
-  document.getElementById('detail').style.display = 'none';
-  if (chartRssi) { chartRssi.destroy(); chartRssi = null; }
-  if (chartSnr)  { chartSnr.destroy();  chartSnr  = null; }
-};
+document.getElementById('btnClear').onclick = clearAllData;
 
 // ── Web Serial check ───────────────────────────────────────────────
 if (!('serial' in navigator)) {
-  setStatus('err', '● Web Serial API not supported — use Chrome or Edge');
-  document.getElementById('btnConn').disabled = true;
+  setSlotStatus('rx', 'err', '● Web Serial unsupported');
+  setSlotStatus('gt', 'err', '● Web Serial unsupported');
+  document.getElementById('btnConnRx').disabled = true;
+  document.getElementById('btnConnGt').disabled = true;
 }
+
+// Render persisted device aliases on page load (alias map already populated
+// by loadAliases() earlier in the script).
+rebuildDeviceList();
+
+// Wire up MAC list controls (search + sort), restore saved sort selection.
+const macSearchEl = document.getElementById('macSearch');
+const macSortEl   = document.getElementById('macSort');
+macSortEl.value = macSort;
+macSearchEl.oninput = () => {
+  macSearch = macSearchEl.value;
+  const all = new Set([...Object.keys(devs), ...Object.keys(gt)]);
+  for (const m of all) sidebarUpdate(m);
+  document.getElementById('devCount').textContent = visibleDevCount();
+};
+macSortEl.onchange = () => {
+  macSort = macSortEl.value;
+  localStorage.setItem('findmy_macSort', macSort);
+  applyMacSort();
+};
 </script>
 </body>
 </html>

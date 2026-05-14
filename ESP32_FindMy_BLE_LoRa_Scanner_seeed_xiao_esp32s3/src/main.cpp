@@ -21,7 +21,7 @@
 #define LORA_BW     125.0f
 #define LORA_SF     7
 #define LORA_CR     5
-#define LORA_POWER  14
+#define LORA_POWER  22
 
 // ── BLE 扫描参数 ──────────────────────────────────────────────────
 #define QUEUE_SIZE  32

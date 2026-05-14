@@ -16,7 +16,7 @@
 #define LORA_BW     125.0f
 #define LORA_SF     7
 #define LORA_CR     5
-#define LORA_POWER  14
+#define LORA_POWER  22
 
 SX1262 radio = new Module(LORA_NSS, LORA_DIO1, LORA_NRST, LORA_BUSY, SPI);
 
