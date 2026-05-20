@@ -1,0 +1,1004 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>FindMy BLE Scan Compare — multi-port</title>
+<!--
+  Multi-port variant of index.html (the original is the fixed XIAO-S3-vs-WROVER
+  comparison and is left untouched). Same logic, same vanilla-JS canvas chart,
+  no dependencies — only generalised from 2 hard-coded boards to any number of
+  COM ports.
+
+  Each connected COM port is one data source. As in the original, COLOUR encodes
+  the MAC (same device → same hue on every port); a port is told apart by its
+  LINE STYLE (dash) + MARKER SHAPE. Web Serial never exposes the OS port name
+  ("COM9"), so each port's name is an editable field — type the COM number you
+  saw in the browser's port picker.
+
+  MCU line format (same for every scanner board in this repo):
+    Time(us),Address,RSSI(dBm),0xRAWHEX,len,scan_rsp_len,Connectable,AddrType,EvtType,
+-->
+<style>
+  :root{
+    --bg:#0f172a;       --panel:#1e293b;
+    --fg:#e2e8f0;       --muted:#94a3b8;
+    --good:#22c55e;     --bad:#ef4444;
+    --border:#334155;   --accent:#3b82f6;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--fg);
+            font:13px/1.45 ui-monospace, "Cascadia Code", Menlo, Consolas, monospace}
+  header{padding:10px 14px;background:var(--panel);border-bottom:1px solid var(--border);
+         display:flex;flex-wrap:wrap;gap:10px;align-items:flex-start}
+  header h1{margin:0 14px 0 0;font-size:14px;font-weight:600;line-height:28px;color:#fff}
+  header h1 .sub{color:var(--muted);font-weight:400;font-size:11px}
+  .group{display:flex;flex-direction:column;gap:3px}
+  .group label{font-size:10px;text-transform:uppercase;color:var(--muted);letter-spacing:.05em}
+  .group input,.group select,.group textarea{
+    background:#0b1220;color:var(--fg);border:1px solid var(--border);
+    border-radius:4px;padding:4px 6px;font:inherit}
+  .group textarea{min-width:220px;height:54px;resize:vertical}
+  button{background:#334155;color:#fff;border:0;border-radius:4px;
+         padding:6px 12px;cursor:pointer;font:inherit}
+  button:hover{filter:brightness(1.15)}
+  button.accent{background:var(--accent)}
+  button.danger{background:#7f1d1d}
+  button.start{background:var(--good);color:#000;font-weight:700}
+  button.stop{background:var(--bad);font-weight:700}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  .pill{display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;
+        font-weight:600;color:#fff}
+  .pill.on{background:var(--good);color:#000} .pill.off{background:#475569}
+  .pill.warn{background:#b45309}
+  main{padding:12px;display:flex;flex-direction:column;gap:12px}
+  .panel{background:var(--panel);border:1px solid var(--border);border-radius:6px;padding:10px}
+  .panel h2{margin:0 0 6px 0;font-size:12px;text-transform:uppercase;
+            color:var(--muted);letter-spacing:.05em;display:flex;
+            justify-content:space-between;align-items:center}
+  .hint{color:var(--muted);font-size:11px;margin:0}
+
+  /* ── Port cards ───────────────────────────────────────── */
+  #portCards{display:flex;flex-wrap:wrap;gap:10px}
+  .port-card{background:#0b1220;border:1px solid var(--border);border-radius:6px;
+             padding:8px;width:264px;display:flex;flex-direction:column;gap:6px}
+  .port-card.conn{border-color:var(--good)}
+  .port-card.err{border-color:var(--bad)}
+  .pc-top{display:flex;align-items:center;gap:6px}
+  .pc-swatch{flex-shrink:0;display:flex;align-items:center}
+  .pc-name{flex:1;min-width:0;background:var(--panel);color:#fff;font-weight:700;
+           border:1px solid var(--border);border-radius:4px;padding:3px 6px;font:inherit}
+  .pc-name:focus{outline:1px solid var(--accent)}
+  .pc-btns{display:flex;gap:4px}
+  .pc-btns button{padding:4px 8px;font-size:11px;flex:1}
+  .metrics4{display:grid;grid-template-columns:repeat(4,1fr);gap:5px}
+  .metrics4 div{background:var(--panel);border-radius:4px;padding:4px 6px}
+  .metrics4 span{display:block;color:var(--muted);font-size:9px;text-transform:uppercase}
+  .metrics4 b{font-size:13px;color:#fff;font-weight:700}
+  .add-port{width:264px;min-height:150px;border:1px dashed var(--border);border-radius:6px;
+            display:flex;align-items:center;justify-content:center;cursor:pointer;
+            color:var(--muted);font-size:12px;background:transparent}
+  .add-port:hover{border-color:var(--accent);color:var(--accent)}
+
+  /* ── Summary ──────────────────────────────────────────── */
+  .metrics6{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin-top:6px}
+  .metrics6 div{background:#0b1220;border-radius:4px;padding:6px 8px}
+  .metrics6 span{display:block;color:var(--muted);font-size:10px;text-transform:uppercase;margin-bottom:2px}
+  .metrics6 b{font-size:13px;color:#fff;font-weight:700}
+
+  /* ── Table ────────────────────────────────────────────── */
+  .table-scroll{overflow-x:auto}
+  table{width:100%;border-collapse:collapse;font-size:11px}
+  th,td{padding:4px 6px;text-align:left;border-bottom:1px solid var(--border);white-space:nowrap}
+  th{color:var(--muted);font-weight:600;text-transform:uppercase;font-size:10px;letter-spacing:.05em}
+  th.portcol{border-left:1px solid var(--border);color:#fff}
+  td.portsep{border-left:1px solid var(--border)}
+  td.mac{font-weight:600;cursor:pointer}
+  td.mac:hover{color:#fff;text-decoration:underline}
+  td.dim{color:var(--muted)}
+  td.lead{font-weight:700}
+
+  /* ── Chart ────────────────────────────────────────────── */
+  #rssiChart{width:100%;height:340px;background:#0b1220;border-radius:4px;display:block;cursor:crosshair}
+  .chart-wrap{position:relative}
+  #chartTip{position:absolute;display:none;pointer-events:none;
+            background:#020617;border:1px solid var(--border);border-radius:4px;
+            padding:6px 8px;font-size:11px;color:#fff;z-index:10;
+            box-shadow:0 2px 8px rgba(0,0,0,.4);white-space:nowrap}
+  .legend{display:flex;flex-wrap:wrap;gap:10px;margin-top:6px;font-size:11px;align-items:center}
+  .legend span{display:inline-flex;align-items:center;gap:4px;color:var(--muted)}
+  .legend i{display:inline-block;width:10px;height:10px;border-radius:2px}
+  .legend .sep{color:#475569;margin:0 2px}
+
+  /* ── Log ──────────────────────────────────────────────── */
+  #eventLog{height:200px;overflow:auto;background:#020617;border-radius:4px;
+            padding:6px 8px;font-size:11px;margin:0;white-space:pre}
+
+  /* ── MAC cloud ────────────────────────────────────────── */
+  .mac-cloud-row{flex-basis:100%;display:flex;gap:8px;align-items:flex-start;
+                 padding-top:8px;border-top:1px dashed var(--border);margin-top:4px}
+  .mac-cloud-row > label{color:var(--muted);font-size:10px;text-transform:uppercase;
+                         letter-spacing:.05em;flex-shrink:0;padding-top:5px;width:130px}
+  #macCloud{display:flex;flex-wrap:wrap;gap:4px;flex:1;min-height:26px}
+  .mac-chip{font:inherit;font-size:11px;padding:3px 8px;border-radius:12px;
+            border:1.5px solid;background:transparent;cursor:pointer}
+  .mac-chip.sel{color:#fff !important}
+  .mac-chip:hover{filter:brightness(1.2)}
+  .mac-chip .cnt{opacity:.65;margin-left:4px;font-size:10px}
+  .mini-actions{display:flex;flex-direction:column;gap:4px;flex-shrink:0}
+  .mini-actions button{padding:3px 8px;font-size:11px}
+  svg.swatch{vertical-align:middle}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>FindMy BLE Scan Compare <span class="sub">multi-port</span></h1>
+
+  <div class="group">
+    <label>FindMy filter (firmware already pre-filters to FindMy)</label>
+    <select id="filterMode">
+      <option value="findmy">Any FindMy (FF&nbsp;4C&nbsp;00&nbsp;12)</option>
+      <option value="lost" selected>Lost device only (FF&nbsp;4C&nbsp;00&nbsp;12&nbsp;19, len=31)</option>
+    </select>
+  </div>
+
+  <div class="group">
+    <label>RSSI ≥ (dBm)</label>
+    <input id="rssiThreshold" type="number" value="-90" step="1" style="width:80px">
+  </div>
+
+  <div class="group">
+    <label>MAC filter (empty = all; comma / space / newline separated)</label>
+    <textarea id="macFilter" placeholder="aa:bb:cc:dd:ee:ff
+11:22:33:44:55:66"></textarea>
+  </div>
+
+  <div class="group">
+    <label>Show MACs seen by ≥ N ports</label>
+    <input id="minPorts" type="number" value="1" min="1" step="1" style="width:80px"
+           title="1 = show every MAC; 2 = only MACs heard by at least 2 ports">
+  </div>
+
+  <div class="group">
+    <label>Ports</label>
+    <button id="addPort" class="accent">+ Add COM port</button>
+  </div>
+
+  <div class="group">
+    <label>Collection</label>
+    <div style="display:flex;gap:4px">
+      <button id="toggleCollect" class="start">▶ Start</button>
+      <button id="reset" class="danger">Reset</button>
+      <button id="exportCsv">Export CSV</button>
+    </div>
+  </div>
+
+  <div class="mac-cloud-row">
+    <label>Detected MACs<br><span style="text-transform:none">click to toggle filter</span></label>
+    <div id="macCloud"><span class="hint">— none yet —</span></div>
+    <div class="mini-actions">
+      <button id="macSelectAll">All</button>
+      <button id="macClear">Clear</button>
+    </div>
+  </div>
+</header>
+
+<main>
+
+  <section id="panel-ports" class="panel">
+    <h2>COM ports
+      <span class="hint">name a port to your COM number · colour = MAC · port = line dash + marker</span>
+    </h2>
+    <div id="portCards"></div>
+  </section>
+
+  <section id="panel-summary" class="panel">
+    <h2>
+      <span>Performance summary &nbsp;
+        <span class="pill off" id="sumStatus">IDLE</span> &nbsp;
+        <span class="hint">elapsed <b id="sumElapsed" style="color:#fff">0:00</b></span>
+      </span>
+      <span class="hint">"all-port" MAC = heard by every connected port · IAT = inter-arrival time</span>
+    </h2>
+    <div class="metrics6">
+      <div><span>Ports connected</span><b id="sumPorts">0</b></div>
+      <div><span>MACs (all-port / any)</span><b id="sumPaired">–</b></div>
+      <div><span>Total filtered</span><b id="sumTotal">–</b></div>
+      <div><span>Count leader</span><b id="sumWinner">–</b></div>
+      <div><span>First-seen leader</span><b id="sumFirst">–</b></div>
+      <div><span>Strongest mean RSSI</span><b id="sumRssi">–</b></div>
+    </div>
+  </section>
+
+  <section id="panel-chart" class="panel">
+    <h2>RSSI vs time
+      <span class="hint">colour = MAC · each port = its own dash + marker · last 500 pts/series · hover for details</span>
+    </h2>
+    <div class="chart-wrap">
+      <canvas id="rssiChart"></canvas>
+      <div id="chartTip"></div>
+    </div>
+    <div class="legend" id="legend"></div>
+  </section>
+
+  <section id="panel-table" class="panel">
+    <h2>Per-MAC comparison
+      <span class="hint">click a MAC to toggle it in the filter</span>
+    </h2>
+    <div class="table-scroll">
+      <table>
+        <thead id="macThead"></thead>
+        <tbody id="macTbody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="panel-log" class="panel">
+    <h2>Live filtered events <span class="hint">last 200 lines</span></h2>
+    <pre id="eventLog"></pre>
+  </section>
+
+</main>
+
+<script>
+/* ============================================================
+   BLE Scan Compare — multi-port. Vanilla JS, Web Serial API.
+   ============================================================ */
+const $ = id => document.getElementById(id);
+function esc(s){
+  return String(s).replace(/[&<>"]/g, c =>
+    ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+}
+
+/* ──────────── Port styling ────────────
+   A port is identified by line-dash + marker-shape (NOT colour — colour is
+   reserved for the MAC, exactly like the original). 6 markers × 4 dashes give
+   24 unique combos before any repeat. */
+const MARKERS = ['circle','triangle','square','diamond','triDown','plus'];
+const DASHES  = [[], [8,5], [2,4], [10,4,2,4]];   // solid, dashed, dotted, dash-dot
+function styleForIndex(i){
+  return {
+    marker: MARKERS[i % MARKERS.length],
+    dash:   DASHES[Math.floor(i / MARKERS.length) % DASHES.length],
+  };
+}
+
+/* ──────────── State ──────────── */
+const state = {
+  ports: [],             // array of port objects
+  events: [],            // {ts, portId, mac, rssi, hex}
+  collecting: false,
+  collectStartMs: null,
+  collectStopMs:  null,
+  startMs: null,
+  firstSeen: new Map(),  // mac -> Map(portId -> msSinceCollectStart)
+};
+let portSeq  = 0;        // ever-increasing id counter
+let styleSeq = 0;        // ever-increasing style counter (removal won't reshuffle)
+
+function makePort(name, styleIdx){
+  portSeq++;
+  const sIdx = (styleIdx == null) ? styleSeq++ : styleIdx;
+  const p = {
+    id: 'p' + portSeq, num: portSeq,
+    name: name || ('Port ' + portSeq),
+    styleIdx: sIdx, style: styleForIndex(sIdx),
+    port: null, reader: null, connected: false, statusErr: '',
+    raw: 0, filt: 0, byMac: new Map(),   // mac -> {count,sumRssi,lastRssi,lastT,firstT,iatSum,iatN}
+    rateBuf: [], heap: null, uptime: null, vid: null, pid: null,
+    cardEl: null,
+  };
+  state.ports.push(p);
+  return p;
+}
+function portById(id){ return state.ports.find(p => p.id === id) || null; }
+
+/* ──────────── Line parsing & filtering (unchanged from original) ──────────── */
+function parseLine(line){
+  const alive = line.match(/\[alive\]\s+uptime=(\d+)s.*?heap=(\d+)/);
+  if (alive) return { kind:'alive', uptime:+alive[1], heap:+alive[2] };
+
+  const f = line.split(',');
+  if (f.length < 4) return null;
+  if (!/^\d+$/.test(f[0])) return null;           // rejects header / [boot] lines
+  const t_us = parseInt(f[0], 10);
+  const mac  = (f[1] || '').toUpperCase();
+  const rssi = parseInt(f[2], 10);
+  if (Number.isNaN(rssi)) return null;
+  let hex = (f[3] || '').toUpperCase();
+  if (hex.startsWith('0X')) hex = hex.slice(2);
+  return { kind:'ad', t_us, mac, rssi, hex };
+}
+function getMacSet(){
+  const txt = $('macFilter').value || '';
+  return new Set(txt.split(/[\s,;]+/).map(s=>s.trim().toUpperCase()).filter(Boolean));
+}
+function passesFilter(p, mode, rssiThresh, macSet){
+  if (p.rssi < rssiThresh) return false;
+  if (macSet.size > 0 && !macSet.has(p.mac)) return false;
+  if (mode === 'lost') return p.hex.includes('FF4C001219') && p.hex.length === 62;
+  return p.hex.includes('FF4C0012');
+}
+
+/* ──────────── Per-line handler ──────────── */
+function handleLine(p, line){
+  const r = parseLine(line);
+  if (!r) return;
+  if (r.kind === 'alive'){ p.heap = r.heap; p.uptime = r.uptime; return; }
+
+  if (!state.collecting) return;                  // gated on Start
+
+  p.raw++;
+  const nowMs = performance.now();
+  p.rateBuf.push(nowMs);
+  while (p.rateBuf.length && nowMs - p.rateBuf[0] > 5000) p.rateBuf.shift();
+
+  const mode    = $('filterMode').value;
+  const rssiThr = parseInt($('rssiThreshold').value || '-100', 10);
+  if (!passesFilter(r, mode, rssiThr, getMacSet())) return;
+
+  p.filt++;
+  let m = p.byMac.get(r.mac);
+  if (!m){
+    m = { count:0, sumRssi:0, lastRssi:0, lastT:0, firstT:nowMs, iatSum:0, iatN:0 };
+    p.byMac.set(r.mac, m);
+  }
+  m.count++; m.sumRssi += r.rssi; m.lastRssi = r.rssi;
+  if (m.lastT){ m.iatSum += nowMs - m.lastT; m.iatN++; }
+  m.lastT = nowMs;
+
+  let fs = state.firstSeen.get(r.mac);
+  if (!fs){ fs = new Map(); state.firstSeen.set(r.mac, fs); }
+  if (!fs.has(p.id)) fs.set(p.id, nowMs - state.collectStartMs);
+
+  state.events.push({ ts:nowMs, portId:p.id, mac:r.mac, rssi:r.rssi, hex:r.hex });
+  if (state.events.length > 50000) state.events.splice(0, 10000);
+
+  chart.add(p, r.mac, nowMs, r.rssi);
+  pushLog(p, r.mac, r.rssi);
+}
+
+/* ──────────── Web Serial ────────────
+   The picker shows ALL serial ports — pick freely. Each port's USB VID/PID is
+   persisted so a reload can auto-reconnect; identical boards (same VID/PID)
+   can't be told apart, so that case falls back to a manual Connect. */
+async function requestPort(){
+  if (!('serial' in navigator)){
+    alert('Web Serial API not available. Use Chrome or Edge over file:// or https://.');
+    return null;
+  }
+  try { return await navigator.serial.requestPort(); }
+  catch(e){ return null; }                        // user dismissed the picker
+}
+
+async function openAndStream(p, serialPort){
+  p.port = serialPort;
+  try { await serialPort.open({ baudRate: 115200, bufferSize: 16384 }); }
+  catch(e){
+    if (!String(e).includes('already open')){
+      p.statusErr = String(e.message || e);
+      updatePortCard(p);
+      return;
+    }
+  }
+  const info = serialPort.getInfo();
+  p.vid = info.usbVendorId ?? null;
+  p.pid = info.usbProductId ?? null;
+  p.connected = true; p.statusErr = '';
+  state.startMs ??= performance.now();
+  savePortConfig();
+  updatePortCard(p);
+
+  const decoder = new TextDecoderStream();
+  const closed  = serialPort.readable.pipeTo(decoder.writable).catch(()=>{});
+  const reader  = decoder.readable.getReader();
+  p.reader = reader;
+
+  let buf = '';
+  (async ()=>{
+    try {
+      while (true){
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += value;
+        let i;
+        while ((i = buf.indexOf('\n')) >= 0){
+          handleLine(p, buf.slice(0, i).replace(/\r$/, ''));
+          buf = buf.slice(i + 1);
+        }
+      }
+    } catch(e){ console.warn(e); }
+    try { await closed; } catch{}
+    try { await serialPort.close(); } catch{}
+    p.connected = false; p.reader = null;
+    updatePortCard(p);
+  })();
+}
+
+async function disconnectPort(p){
+  if (p.reader){ try { await p.reader.cancel(); } catch{} }
+}
+
+async function removePort(p){
+  await disconnectPort(p);
+  try { if (p.port && p.port.forget) await p.port.forget(); } catch{}
+  const i = state.ports.indexOf(p);
+  if (i >= 0) state.ports.splice(i, 1);
+  if (p.cardEl) p.cardEl.remove();
+  chart.dropPort(p.id);
+  savePortConfig();
+}
+
+/* Persist the port list (name + style + VID/PID) so a reload restores cards
+   and auto-reconnects granted ports. */
+const PORTCFG_KEY = 'ble-scan-multiport-v1';
+function savePortConfig(){
+  try {
+    localStorage.setItem(PORTCFG_KEY, JSON.stringify(
+      state.ports.map(p => ({ name:p.name, styleIdx:p.styleIdx, vid:p.vid, pid:p.pid }))
+    ));
+  } catch{}
+}
+async function restorePorts(){
+  let cfg = [];
+  try { cfg = JSON.parse(localStorage.getItem(PORTCFG_KEY) || '[]'); } catch{}
+  for (const c of cfg){
+    const p = makePort(c.name, c.styleIdx);
+    p.vid = c.vid ?? null; p.pid = c.pid ?? null;
+    if (typeof c.styleIdx === 'number') styleSeq = Math.max(styleSeq, c.styleIdx + 1);
+    renderPortCard(p);
+  }
+  if (!('serial' in navigator)) return;
+  const granted = await navigator.serial.getPorts();
+  const claimed = new Set();
+  for (const p of state.ports){
+    if (p.vid == null) continue;
+    for (const g of granted){
+      if (claimed.has(g)) continue;
+      const gi = g.getInfo();
+      if (gi.usbVendorId === p.vid && gi.usbProductId === p.pid){
+        claimed.add(g);
+        await openAndStream(p, g);
+        break;
+      }
+    }
+  }
+}
+
+/* ──────────── Port cards UI ──────────── */
+function svgShape(marker, cx, cy, r, color){
+  switch(marker){
+    case 'circle':   return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${color}"/>`;
+    case 'square':   return `<rect x="${cx-r}" y="${cy-r}" width="${2*r}" height="${2*r}" fill="${color}"/>`;
+    case 'triangle': return `<polygon points="${cx},${cy-r*1.2} ${cx+r*1.15},${cy+r*0.85} ${cx-r*1.15},${cy+r*0.85}" fill="${color}"/>`;
+    case 'triDown':  return `<polygon points="${cx},${cy+r*1.2} ${cx+r*1.15},${cy-r*0.85} ${cx-r*1.15},${cy-r*0.85}" fill="${color}"/>`;
+    case 'diamond':  return `<polygon points="${cx},${cy-r*1.35} ${cx+r*1.35},${cy} ${cx},${cy+r*1.35} ${cx-r*1.35},${cy}" fill="${color}"/>`;
+    case 'plus':{
+      const a = r*0.42, b = r*1.3;
+      return `<rect x="${cx-a}" y="${cy-b}" width="${2*a}" height="${2*b}" fill="${color}"/>`+
+             `<rect x="${cx-b}" y="${cy-a}" width="${2*b}" height="${2*a}" fill="${color}"/>`;
+    }
+  }
+  return '';
+}
+function styleSwatch(style, color){
+  const w = 44, h = 14, cy = 7;
+  const dash = style.dash.length ? `stroke-dasharray="${style.dash.join(' ')}"` : '';
+  return `<svg class="swatch" width="${w}" height="${h}">`+
+    `<line x1="1" y1="${cy}" x2="${w-1}" y2="${cy}" stroke="${color}" stroke-width="2" ${dash}/>`+
+    svgShape(style.marker, w/2, cy, 4, color)+`</svg>`;
+}
+
+function renderPortCard(p){
+  const card = document.createElement('div');
+  card.className = 'port-card';
+  card.id = 'pc_' + p.id;
+  card.innerHTML =
+    `<div class="pc-top">
+       <span class="pc-swatch">${styleSwatch(p.style, '#cbd5e1')}</span>
+       <input class="pc-name" type="text" spellcheck="false">
+       <span class="pill off pc-status">DISCONNECTED</span>
+     </div>
+     <div class="pc-btns">
+       <button class="pc-connect accent">Connect</button>
+       <button class="pc-disconnect" disabled>Disconnect</button>
+       <button class="pc-remove danger">Remove</button>
+     </div>
+     <div class="metrics4">
+       <div><span>raw/s</span><b class="pc-rate">0</b></div>
+       <div><span>raw</span><b class="pc-raw">0</b></div>
+       <div><span>filt</span><b class="pc-filt">0</b></div>
+       <div><span>MACs</span><b class="pc-macs">0</b></div>
+     </div>
+     <div class="hint pc-meta">heap=– · uptime=– · VID/PID –</div>`;
+  // Insert before the dashed "add" tile so it stays last.
+  $('portCards').insertBefore(card, $('addPortTile'));
+  p.cardEl = card;
+
+  const nameEl = card.querySelector('.pc-name');
+  nameEl.value = p.name;
+  nameEl.addEventListener('input', ()=>{ p.name = nameEl.value; savePortConfig(); });
+
+  card.querySelector('.pc-connect').onclick = async ()=>{
+    const sp = p.port || await requestPort();
+    if (sp) await openAndStream(p, sp);
+  };
+  card.querySelector('.pc-disconnect').onclick = ()=>disconnectPort(p);
+  card.querySelector('.pc-remove').onclick = ()=>{
+    if (confirm(`Remove port "${p.name}"?`)) removePort(p);
+  };
+  updatePortCard(p);
+}
+
+function updatePortCard(p){
+  const c = p.cardEl;
+  if (!c) return;
+  c.className = 'port-card' + (p.connected ? ' conn' : (p.statusErr ? ' err' : ''));
+  const st = c.querySelector('.pc-status');
+  if (p.connected){ st.className = 'pill on pc-status';  st.textContent = 'CONNECTED'; }
+  else if (p.statusErr){ st.className = 'pill warn pc-status'; st.textContent = 'ERROR'; }
+  else { st.className = 'pill off pc-status'; st.textContent = 'DISCONNECTED'; }
+  c.querySelector('.pc-connect').disabled    = p.connected;
+  c.querySelector('.pc-disconnect').disabled = !p.connected;
+
+  const rate = p.rateBuf.length ? (p.rateBuf.length / 5).toFixed(1) : '0';
+  c.querySelector('.pc-rate').textContent = rate;
+  c.querySelector('.pc-raw').textContent  = p.raw;
+  c.querySelector('.pc-filt').textContent = p.filt;
+  c.querySelector('.pc-macs').textContent = p.byMac.size;
+  const vidpid = p.vid != null
+    ? `VID:${p.vid.toString(16).padStart(4,'0').toUpperCase()} PID:${(p.pid||0).toString(16).padStart(4,'0').toUpperCase()}`
+    : 'VID/PID –';
+  c.querySelector('.pc-meta').textContent =
+    `heap=${p.heap ?? '–'} · uptime=${p.uptime ?? '–'}s · ${vidpid}` +
+    (p.statusErr ? ` · ${p.statusErr}` : '');
+}
+function renderPortCards(){ for (const p of state.ports) updatePortCard(p); }
+
+/* ──────────── Summary ──────────── */
+function renderSummary(){
+  const elapsedMs = state.collecting
+    ? performance.now() - state.collectStartMs
+    : (state.collectStartMs ? (state.collectStopMs ?? performance.now()) - state.collectStartMs : 0);
+  $('sumElapsed').textContent =
+    `${Math.floor(elapsedMs/60000)}:${String(Math.floor(elapsedMs/1000)%60).padStart(2,'0')}`;
+  const st = $('sumStatus');
+  if (state.collecting){ st.textContent = 'COLLECTING'; st.className = 'pill on'; }
+  else if (state.collectStartMs){ st.textContent = 'STOPPED'; st.className = 'pill warn'; }
+  else { st.textContent = 'IDLE'; st.className = 'pill off'; }
+
+  const ports = state.ports;
+  const connected = ports.filter(p => p.connected).length;
+  $('sumPorts').textContent = `${connected} / ${ports.length}`;
+
+  const allMacs = new Set();
+  for (const p of ports) for (const m of p.byMac.keys()) allMacs.add(m);
+  // "all-port" = heard by every port that has captured anything
+  const activePorts = ports.filter(p => p.byMac.size > 0);
+  let allPort = 0;
+  for (const m of allMacs){
+    if (activePorts.length && activePorts.every(p => p.byMac.has(m))) allPort++;
+  }
+  $('sumPaired').textContent = `${allPort} / ${allMacs.size}`;
+
+  if (!ports.length || allMacs.size === 0){
+    $('sumTotal').textContent  = '–';
+    $('sumWinner').textContent = '–';
+    $('sumFirst').textContent  = '–';
+    $('sumRssi').textContent   = '–';
+    return;
+  }
+
+  // Total filtered + count leader
+  let totalFilt = 0, leadP = null, leadN = -1;
+  for (const p of ports){
+    totalFilt += p.filt;
+    if (p.filt > leadN){ leadN = p.filt; leadP = p; }
+  }
+  $('sumTotal').textContent  = String(totalFilt);
+  $('sumWinner').textContent = leadN > 0 ? `${leadP.name} (${leadN})` : '–';
+
+  // First-seen leader: which port most often heard a MAC first
+  const firstWins = new Map();   // portId -> count
+  for (const [, fs] of state.firstSeen){
+    let bestId = null, bestT = Infinity;
+    for (const [pid, t] of fs){ if (t < bestT){ bestT = t; bestId = pid; } }
+    if (bestId) firstWins.set(bestId, (firstWins.get(bestId)||0) + 1);
+  }
+  let fLeadP = null, fLeadN = -1;
+  for (const p of ports){
+    const n = firstWins.get(p.id) || 0;
+    if (n > fLeadN){ fLeadN = n; fLeadP = p; }
+  }
+  $('sumFirst').textContent = fLeadN > 0 ? `${fLeadP.name} (${fLeadN}×)` : '–';
+
+  // Strongest mean RSSI across all MACs that port heard
+  let rLeadP = null, rLeadV = -Infinity;
+  for (const p of ports){
+    let s = 0, n = 0;
+    for (const m of p.byMac.values()){ s += m.sumRssi; n += m.count; }
+    if (n){
+      const mean = s / n;
+      if (mean > rLeadV){ rLeadV = mean; rLeadP = p; }
+    }
+  }
+  $('sumRssi').textContent = rLeadP ? `${rLeadP.name} (${rLeadV.toFixed(1)} dBm)` : '–';
+}
+
+/* ──────────── Per-MAC table ──────────── */
+function fmtIat(m){
+  if (!m || !m.iatN) return '<span class="dim">–</span>';
+  return (m.iatSum/m.iatN/1000).toFixed(2);
+}
+function totalCount(mac){
+  let c = 0;
+  for (const p of state.ports){ const m = p.byMac.get(mac); if (m) c += m.count; }
+  return c;
+}
+function renderTable(){
+  const ports = state.ports;
+  // header — dynamic, one 4-column group per port
+  let head = '<tr><th rowspan="2">MAC</th>';
+  for (const p of ports){
+    head += `<th class="portcol" colspan="4">${styleSwatch(p.style,'#cbd5e1')} ${esc(p.name)}</th>`;
+  }
+  head += '<th rowspan="2">Leader</th></tr><tr>';
+  for (let i=0;i<ports.length;i++){
+    head += '<th class="portcol">cnt</th><th>last</th><th>avg</th><th>IAT</th>';
+  }
+  head += '</tr>';
+  $('macThead').innerHTML = head;
+
+  // rows
+  const minPorts = Math.max(1, parseInt($('minPorts').value || '1', 10));
+  const allMacs = new Set();
+  for (const p of ports) for (const m of p.byMac.keys()) allMacs.add(m);
+  const rows = [];
+  for (const mac of allMacs){
+    const seenBy = ports.reduce((n,p)=> n + (p.byMac.has(mac)?1:0), 0);
+    if (seenBy >= minPorts) rows.push(mac);
+  }
+  rows.sort((a,b)=> totalCount(b) - totalCount(a));
+
+  $('macTbody').innerHTML = rows.slice(0, 120).map(mac=>{
+    let leadName = '–', leadN = -1;
+    let cells = '';
+    for (const p of ports){
+      const m = p.byMac.get(mac);
+      if (m && m.count > leadN){ leadN = m.count; leadName = p.name; }
+      const avg = m ? (m.sumRssi/m.count).toFixed(1) : '<span class="dim">–</span>';
+      cells +=
+        `<td class="portsep">${m ? m.count : '<span class="dim">–</span>'}</td>`+
+        `<td>${m ? m.lastRssi : '<span class="dim">–</span>'}</td>`+
+        `<td>${avg}</td>`+
+        `<td>${fmtIat(m)}</td>`;
+    }
+    // tie check
+    let ties = 0;
+    for (const p of ports){ const m = p.byMac.get(mac); if (m && m.count === leadN) ties++; }
+    const leadCell = leadN <= 0 ? '–'
+      : ties > 1 ? '<span class="pill off">tie</span>'
+      : `<span class="pill on">${esc(leadName)}</span>`;
+    return `<tr>
+      <td class="mac" data-mac="${mac}">${mac}</td>
+      ${cells}
+      <td class="lead">${leadCell}</td>
+    </tr>`;
+  }).join('');
+}
+$('macTbody').addEventListener('click', e=>{
+  const td = e.target.closest('td.mac');
+  if (!td) return;
+  const have = getMacSet();
+  if (have.has(td.dataset.mac)) have.delete(td.dataset.mac);
+  else have.add(td.dataset.mac);
+  $('macFilter').value = [...have].join('\n');
+  saveSettings();
+});
+
+/* ──────────── Live log ──────────── */
+const logBuf = [];
+function pushLog(p, mac, rssi){
+  const ts = new Date().toLocaleTimeString();
+  logBuf.push(`[${p.name}]  ${ts}  ${mac}  rssi=${rssi}`);
+  if (logBuf.length > 200) logBuf.splice(0, logBuf.length - 200);
+}
+function renderLog(){ $('eventLog').textContent = logBuf.slice(-200).reverse().join('\n'); }
+
+/* ──────────── Canvas chart (no deps) ────────────
+   colour = MAC · line dash + marker = port. */
+const chart = (() => {
+  const cv  = $('rssiChart');
+  const tip = $('chartTip');
+  const dpr = window.devicePixelRatio || 1;
+  function resize(){ cv.width = cv.clientWidth*dpr; cv.height = cv.clientHeight*dpr; }
+  resize(); window.addEventListener('resize', resize);
+
+  const series    = new Map();   // "portId|MAC" -> {portId, mac, pts, cssPts}
+  const macColors = new Map();
+  const palette = ['#3b82f6','#22c55e','#a855f7','#f59e0b','#ef4444','#06b6d4',
+                   '#ec4899','#84cc16','#f97316','#14b8a6','#eab308','#8b5cf6',
+                   '#fb7185','#34d399','#c084fc','#fbbf24'];
+  let macIdx = 0;
+  const MAX_PTS = 500;
+
+  function colorFor(mac){
+    let c = macColors.get(mac);
+    if (!c){ c = palette[macIdx++ % palette.length]; macColors.set(mac, c); }
+    return c;
+  }
+  function add(p, mac, t, r){
+    colorFor(mac);
+    const key = `${p.id}|${mac}`;
+    let s = series.get(key);
+    if (!s){ s = { portId:p.id, mac, pts:[], cssPts:[] }; series.set(key, s); }
+    s.pts.push({t, r});
+    if (s.pts.length > MAX_PTS) s.pts.splice(0, s.pts.length - MAX_PTS);
+  }
+  function dropPort(portId){
+    for (const k of [...series.keys()]) if (series.get(k).portId === portId) series.delete(k);
+  }
+  function clear(){ series.clear(); macColors.clear(); macIdx = 0; tip.style.display='none'; }
+
+  function drawMarker(ctx, marker, x, y, sz){
+    ctx.beginPath();
+    switch(marker){
+      case 'circle':   ctx.arc(x, y, sz, 0, Math.PI*2); break;
+      case 'square':   ctx.rect(x-sz, y-sz, 2*sz, 2*sz); break;
+      case 'triangle':{const t=sz*1.3; ctx.moveTo(x,y-t); ctx.lineTo(x+t,y+t*0.8); ctx.lineTo(x-t,y+t*0.8); ctx.closePath(); break;}
+      case 'triDown': {const t=sz*1.3; ctx.moveTo(x,y+t); ctx.lineTo(x+t,y-t*0.8); ctx.lineTo(x-t,y-t*0.8); ctx.closePath(); break;}
+      case 'diamond': {const d=sz*1.45; ctx.moveTo(x,y-d); ctx.lineTo(x+d,y); ctx.lineTo(x,y+d); ctx.lineTo(x-d,y); ctx.closePath(); break;}
+      case 'plus':    {const a=sz*0.5, b=sz*1.4; ctx.rect(x-a,y-b,2*a,2*b); ctx.rect(x-b,y-a,2*b,2*a); break;}
+    }
+    ctx.fill();
+  }
+
+  function draw(){
+    const w = cv.width, h = cv.height;
+    const ctx = cv.getContext('2d');
+    ctx.clearRect(0,0,w,h);
+    const padL=44*dpr, padR=12*dpr, padT=10*dpr, padB=24*dpr;
+    const now=performance.now(), span=60000, tMin=now-span, tMax=now;
+    const rMin=-100, rMax=-20;
+
+    ctx.strokeStyle='#1e293b'; ctx.lineWidth=1*dpr;
+    ctx.font=`${10*dpr}px monospace`; ctx.fillStyle='#64748b';
+    for (let r=rMin; r<=rMax; r+=10){
+      const y=padT+(rMax-r)/(rMax-rMin)*(h-padT-padB);
+      ctx.beginPath(); ctx.moveTo(padL,y); ctx.lineTo(w-padR,y); ctx.stroke();
+      ctx.fillText(r+'', 4*dpr, y+4*dpr);
+    }
+    for (let sec=0; sec<=60; sec+=10){
+      const x=padL+sec/60*(w-padL-padR);
+      ctx.beginPath(); ctx.moveTo(x,padT); ctx.lineTo(x,h-padB); ctx.stroke();
+      ctx.fillText(`-${60-sec}s`, x-10*dpr, h-8*dpr);
+    }
+
+    for (const s of series.values()){
+      const port = portById(s.portId);
+      if (!port) continue;
+      const color = colorFor(s.mac);
+      ctx.strokeStyle=color; ctx.fillStyle=color; ctx.lineWidth=1.5*dpr;
+      ctx.setLineDash(port.style.dash.map(d=>d*dpr));
+
+      s.cssPts.length = 0;
+      ctx.beginPath();
+      let started=false;
+      for (const pt of s.pts){
+        if (pt.t < tMin) continue;
+        const x=padL+(pt.t-tMin)/(tMax-tMin)*(w-padL-padR);
+        const y=padT+(rMax-pt.r)/(rMax-rMin)*(h-padT-padB);
+        if (!started){ ctx.moveTo(x,y); started=true; } else ctx.lineTo(x,y);
+        s.cssPts.push({ x:x/dpr, y:y/dpr, t:pt.t, r:pt.r });
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const sz=2.6*dpr;
+      for (const cp of s.cssPts) drawMarker(ctx, port.style.marker, cp.x*dpr, cp.y*dpr, sz);
+    }
+  }
+
+  cv.addEventListener('mousemove', e=>{
+    const rect=cv.getBoundingClientRect();
+    const mx=e.clientX-rect.left, my=e.clientY-rect.top;
+    let best=null, bestD=14;
+    for (const s of series.values()){
+      for (const cp of s.cssPts){
+        const d=Math.hypot(cp.x-mx, cp.y-my);
+        if (d<bestD){ bestD=d; best={s,cp}; }
+      }
+    }
+    if (!best){ tip.style.display='none'; return; }
+    const { s, cp } = best;
+    const port = portById(s.portId);
+    const ago=((performance.now()-cp.t)/1000).toFixed(1);
+    const wall=new Date(Date.now()-(performance.now()-cp.t)).toLocaleTimeString();
+    tip.innerHTML =
+      `<span class="pill on">${esc(port ? port.name : '?')}</span> `+
+      `<b style="color:${colorFor(s.mac)}">${s.mac}</b><br>`+
+      `RSSI: <b>${cp.r}</b> dBm<br>`+
+      `${wall} <span style="color:#94a3b8">(${ago}s ago)</span>`;
+    tip.style.display='block';
+    const wrap=cv.parentElement.getBoundingClientRect();
+    let tx=mx+14, ty=my+14;
+    if (tx+tip.offsetWidth  > wrap.width)  tx=mx-tip.offsetWidth -14;
+    if (ty+tip.offsetHeight > wrap.height) ty=my-tip.offsetHeight-14;
+    tip.style.left=tx+'px'; tip.style.top=ty+'px';
+  });
+  cv.addEventListener('mouseleave', ()=>{ tip.style.display='none'; });
+
+  return { add, draw, clear, dropPort, colorFor, series };
+})();
+
+function renderLegend(){
+  const portHtml = state.ports.map(p =>
+    `<span>${styleSwatch(p.style,'#cbd5e1')} ${esc(p.name)}</span>`
+  ).join('<span class="sep">·</span>');
+  const macs = new Set();
+  for (const s of chart.series.values()) macs.add(s.mac);
+  const macHtml = [...macs].sort().map(m =>
+    `<span><i style="background:${chart.colorFor(m)}"></i>${m}</span>`
+  ).join('');
+  $('legend').innerHTML =
+    portHtml + (portHtml && macHtml ? '<span class="sep">|</span>' : '') + macHtml;
+}
+
+/* ──────────── MAC chip cloud ──────────── */
+let lastCloudSig = '';
+function renderMacCloud(){
+  const all = new Set();
+  for (const p of state.ports) for (const m of p.byMac.keys()) all.add(m);
+  if (all.size === 0){
+    if (lastCloudSig === '∅') return;
+    lastCloudSig = '∅';
+    $('macCloud').innerHTML = '<span class="hint">— none yet —</span>';
+    return;
+  }
+  const filterSet = getMacSet();
+  const macs = [...all].sort();
+  const sig = macs.join(',') + '|' + [...filterSet].sort().join(',');
+  if (sig === lastCloudSig) return;
+  lastCloudSig = sig;
+  $('macCloud').innerHTML = macs.map(m=>{
+    const sel = filterSet.has(m);
+    const c   = chart.colorFor(m);
+    let cnt = 0;
+    for (const p of state.ports){ const x = p.byMac.get(m); if (x) cnt += x.count; }
+    return `<button class="mac-chip${sel?' sel':''}" data-mac="${m}"
+              style="border-color:${c};color:${sel?'#fff':c};background:${sel?c:'transparent'}">`+
+           `${m}<span class="cnt">${cnt}</span></button>`;
+  }).join('');
+}
+$('macCloud').addEventListener('click', e=>{
+  const btn = e.target.closest('.mac-chip'); if (!btn) return;
+  const have = getMacSet();
+  if (have.has(btn.dataset.mac)) have.delete(btn.dataset.mac);
+  else have.add(btn.dataset.mac);
+  $('macFilter').value = [...have].join('\n');
+  saveSettings(); lastCloudSig = '';
+});
+$('macSelectAll').onclick = ()=>{
+  const all = new Set();
+  for (const p of state.ports) for (const m of p.byMac.keys()) all.add(m);
+  $('macFilter').value = [...all].sort().join('\n');
+  saveSettings(); lastCloudSig = '';
+};
+$('macClear').onclick = ()=>{ $('macFilter').value=''; saveSettings(); lastCloudSig=''; };
+
+/* ──────────── Render tick ──────────── */
+function tick(){
+  renderPortCards();
+  renderSummary();
+  renderTable();
+  renderLegend();
+  renderMacCloud();
+  renderLog();
+  chart.draw();
+  requestAnimationFrame(tick);
+}
+
+/* ──────────── Buttons ──────────── */
+$('addPort').onclick = async ()=>{
+  const sp = await requestPort();
+  if (!sp) return;
+  const p = makePort();
+  renderPortCard(p);
+  savePortConfig();
+  await openAndStream(p, sp);
+};
+
+function clearAllData(){
+  for (const p of state.ports){
+    p.raw = 0; p.filt = 0; p.byMac.clear(); p.rateBuf.length = 0;
+  }
+  state.events.length = 0;
+  state.firstSeen.clear();
+  state.startMs = null;
+  state.collectStartMs = null;
+  state.collectStopMs  = null;
+  logBuf.length = 0;
+  chart.clear();
+  lastCloudSig = '';
+}
+$('reset').onclick = ()=>{
+  if (!confirm('Reset all captured data? (ports stay connected)')) return;
+  state.collecting = false;
+  $('toggleCollect').textContent = '▶ Start';
+  $('toggleCollect').className = 'start';
+  clearAllData();
+};
+$('toggleCollect').onclick = ()=>{
+  if (state.collecting){
+    state.collecting = false;
+    state.collectStopMs = performance.now();
+    $('toggleCollect').textContent = '▶ Resume';
+    $('toggleCollect').className = 'start';
+  } else {
+    if (!state.collectStartMs){           // first Start (or after Reset)
+      clearAllData();
+      state.collectStartMs = performance.now();
+    } else {
+      state.collectStopMs = null;         // Resume — keep data
+    }
+    state.collecting = true;
+    $('toggleCollect').textContent = '■ Stop';
+    $('toggleCollect').className = 'stop';
+  }
+};
+$('exportCsv').onclick = ()=>{
+  const rows = [['ts_ms','port','mac','rssi','raw_hex']];
+  for (const e of state.events){
+    const p = portById(e.portId);
+    rows.push([ Math.round(e.ts), (p?p.name:e.portId), e.mac, e.rssi, e.hex ]);
+  }
+  const csv = rows.map(r => r.join(',')).join('\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type:'text/csv' }));
+  a.download = `ble_compare_${new Date().toISOString().replace(/[:.]/g,'-').slice(0,19)}.csv`;
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href), 1000);
+};
+
+/* ──────────── Settings persistence ──────────── */
+const SETTINGS_KEY = 'ble-scan-multiport-settings-v1';
+function saveSettings(){
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({
+      filterMode:    $('filterMode').value,
+      rssiThreshold: $('rssiThreshold').value,
+      macFilter:     $('macFilter').value,
+      minPorts:      $('minPorts').value,
+    }));
+  } catch{}
+}
+function loadSettings(){
+  try {
+    const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
+    if (s.filterMode)                  $('filterMode').value    = s.filterMode;
+    if (s.rssiThreshold)               $('rssiThreshold').value = s.rssiThreshold;
+    if (typeof s.macFilter === 'string') $('macFilter').value   = s.macFilter;
+    if (s.minPorts)                    $('minPorts').value      = s.minPorts;
+  } catch{}
+}
+loadSettings();
+['filterMode','rssiThreshold','macFilter','minPorts'].forEach(id=>{
+  $(id).addEventListener('input',  saveSettings);
+  $(id).addEventListener('change', saveSettings);
+});
+
+/* ──────────── Boot ──────────── */
+// Dashed "add port" tile lives at the end of the port-cards row.
+(()=>{
+  const tile = document.createElement('div');
+  tile.className = 'add-port';
+  tile.id = 'addPortTile';
+  tile.textContent = '+ Add COM port';
+  tile.onclick = ()=>$('addPort').click();
+  $('portCards').appendChild(tile);
+})();
+
+restorePorts();
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>
