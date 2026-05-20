@@ -88,8 +88,19 @@ Projects/                          ← git root (rzy0901/ESP32_FindMy_Project)
 │     Earlier single-board design (one S3 doing BLE + LoRa together).
 │     Kept around for reference; not used in current setup.
 │
-└── ESP32_FindMy_BLE_Scanner_seeed_xiao_esp32s3/
-      Early experiment, ignore for current pipeline.
+├── ESP32_FindMy_BLE_Scanner_seeed_xiao_esp32s3/
+│     Early experiment, ignore for current pipeline.
+│
+└── ESP32_FindMy_BLE_Scanner_heltec_wireless_stick_lite_v3/
+      Same BLE-only scanner code as above, ported to the Heltec
+      Wireless Stick Lite V3 (ESP32-S3, *no PSRAM*). Uses
+      board = heltec_wifi_lora_32_V3: the installed espressif32
+      platform has no dedicated wireless_stick_lite_v3 profile, and
+      that profile (same MCU / 8MB partitions) does not enable PSRAM
+      — fixing the "PSRAM ID read error: 0x00000000" seen when the
+      XIAO config (which forces Octal PSRAM) is flashed to this board.
+      No -DARDUINO_USB_CDC_ON_BOOT: Heltec V3 has an onboard CP2102
+      USB-UART, so Serial must stay on UART0.
 ```
 
 ---
