@@ -1,0 +1,3 @@
+pyserial>=3.5
+# Windows live mode (named-pipe → Wireshark) additionally needs:
+#   pywin32 ; sys_platform == "win32"

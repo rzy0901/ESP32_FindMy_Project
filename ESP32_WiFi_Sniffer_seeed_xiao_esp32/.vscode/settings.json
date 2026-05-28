@@ -1,0 +1,5 @@
+{
+    "idf.currentSetup": "C:\\Users\\RZY0901\\esp\\v5.4.1\\esp-idf",
+    "python-envs.defaultEnvManager": "ms-python.python:conda",
+    "python-envs.defaultPackageManager": "ms-python.python:conda"
+}
